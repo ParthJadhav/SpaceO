@@ -146,7 +146,22 @@ approval, or instructing users to disable Gatekeeper or SIP.
 
 ## Current status
 
-Version `1.0.10` is [published as latest](https://github.com/ParthJadhav/SpaceO/releases/tag/v1.0.10)
+Version `1.0.11` is prepared as an **owner-directed maintenance release with a qualification
+exception**. On November 30, 2026 the owner directed that the fix for
+[#71](https://github.com/ParthJadhav/SpaceO/issues/71) be tested, merged and deployed through the
+existing authorized release process. This is recorded as GO to construct and publish 1.0.11 from
+remote `main`, conditional on passing source, CI, signing, notarization, immutable-candidate and
+distribution checks. The release carries [#72](https://github.com/ParthJadhav/SpaceO/pull/72):
+swap-ins alone are tolerated up to a bounded per-sample allowance, and an active display without
+any CoreGraphics mode (reported for Sidecar) is admitted beside a moded display. The exception
+covers the missing full live suite and computer-use matrix on the release source, missing
+signed-artifact behavior qualification, and no Sidecar or long-uptime swap hardware run; the
+release was prepared from an agent session on the owner's active desktop, where those runs are
+not permitted. It does not relabel any of them as passed or approve a runtime safety bypass. See
+the [1.0.11 notes](RELEASE_NOTES_1.0.11.md) and
+[preparation record](validation/2026-11-30-release-1.0.11.md).
+
+Version `1.0.10` remains [published for rollback](https://github.com/ParthJadhav/SpaceO/releases/tag/v1.0.10)
 as an **owner-directed maintenance release with a qualification exception**. On November 8, 2026, after the untangle refactor ([#67](https://github.com/ParthJadhav/SpaceO/pull/67))
 merged, the owner instructed: **"merge, deploy and create a new version"**. This is recorded as GO
 to construct and publish 1.0.10 from remote `main`, conditional on passing source, CI, signing,
