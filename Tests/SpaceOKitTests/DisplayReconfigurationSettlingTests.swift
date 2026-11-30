@@ -418,7 +418,7 @@ final class DisplayReconfigurationSettlingTests: XCTestCase {
             clock.value = 105
             switch fault {
             case "cpu": health.accept(observation(105, cpu: 12.5))
-            case "swap": health.accept(observation(105, cpu: 10, swap: 1))
+            case "swap": health.accept(observation(105, cpu: 10, swap: 1_025))
             case "pressure": health.accept(observation(105, cpu: 10, pressure: 2))
             default: health.accept(observation(105, cpu: .nan))
             }

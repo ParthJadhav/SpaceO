@@ -6,6 +6,15 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ## [Unreleased]
 
+- A Mac that has been up for days no longer latches the display safety circuit on an occasional
+  swap-in (#64, #71). Reading old pages back from swap, at normal memory pressure with nothing
+  swapped out, is admitted up to 1,024 pages per five-second sample. Any swap-out, a larger
+  swap-in burst, non-normal memory pressure and ColorSync load still refuse and latch.
+- A connected Sidecar iPad no longer refuses every session (#71). An active user display that
+  publishes no CoreGraphics display mode is admitted when another active display has one; it
+  still needs readable, positive bounds, and any change to it during display creation still
+  refuses. The refusal now names the display that failed.
+
 ## [1.0.10] - 2026-11-08
 
 - A WindowServer crash or watchdog report from earlier in the boot no longer blocks display

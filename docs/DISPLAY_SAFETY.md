@@ -12,7 +12,9 @@ graph, how long a caller waits, and what happens when a change cannot be verifie
   Empty/all-inactive user graphs receive a pre-mutation refusal while their attachment remains
   unqualified, without being mislabeled as an unreadable inventory or tripping the persistent
   failure latch. Creation also refuses malformed user display metadata and online SpaceO displays
-  not owned by this process. Mirrored displays and any refresh rate are admitted.
+  not owned by this process. Mirrored displays and any refresh rate are admitted. An active
+  display that publishes no CoreGraphics mode (a Sidecar iPad) is admitted when another active
+  display has one; its bounds must still be readable and positive.
 - A per-user file lock admits one SpaceO display-owning process for that process's lifetime.
   Daemon, XCTest, and library users of Stage share the same journal. It does not coordinate old
   binaries, other users, third-party virtual-display software, or direct users of private APIs.
@@ -81,8 +83,10 @@ graph, how long a caller waits, and what happens when a change cannot be verifie
   `spaceo_pool_trim` with `operator: true`) retires only idle displays under the allocation lock;
   full shutdown retires every display when health and cleanup can be verified.
 - Production Stage use starts a native read-only health monitor before its first display creation.
-  It requires two observations about five seconds apart, normal memory pressure, no new swap and
-  combined ColorSync CPU below 50%. These are conservative admission thresholds, not macOS
+  It requires two observations about five seconds apart, normal memory pressure, no swap-outs,
+  at most 1,024 swap-in pages in the interval, and combined ColorSync CPU below 50%. Swap-ins
+  alone read back pages swapped out earlier; a long-running Mac with old swap does this
+  occasionally at normal pressure (#64, #71), so a small number is not refused. These are conservative admission thresholds, not macOS
   diagnostic criteria. Earlier WindowServer diagnostic reports are not an input: by owner
   direction after the RA-057 fix, a past WindowServer crash or watchdog report no longer blocks
   display creation until the Mac restarts.
@@ -277,9 +281,8 @@ reserved host. Establish that all display-owning SpaceO processes have exited, n
 remains, and physical-only display operation is stable. Owner termination may itself trigger
 teardown; it is an operator recovery decision, not a watchdog action. Only then may an operator
 archive/remove the journal to permit a fresh admission. That does not make the host qualified or clear any release blocker. Do not erase WindowServer/ColorSync preferences as a
-routine reset. Recovery does not change the swap rule: any newly observed swap-in or swap-out
-still refuses work. Occasional page-ins on a lightly swapped host therefore remain an admission
-limitation. Recovering an idle latch does not allow live-owner teardown through an unhealthy
+routine reset. Recovery does not change the swap rule: any swap-out, or more than 1,024
+swap-in pages in one interval, still refuses work. Recovering an idle latch does not allow live-owner teardown through an unhealthy
 host, and no command automatically kills an owner to make recovery possible.
 
 Release qualification requires the complete live and computer-use gates in

@@ -186,7 +186,8 @@ final class DisplaySafetyTests: XCTestCase {
         bounds: CGRect = CGRect(x: 0, y: 0, width: 1_920, height: 1_080),
         modeWidth: Int? = nil,
         mirroredTo: CGDirectDisplayID = 0,
-        refreshRate: Double = 60
+        refreshRate: Double = 60,
+        mode: Bool = true
     ) -> Stage.UserDisplayConfiguration.Display {
         Stage.UserDisplayConfiguration.Display(
             id: id,
@@ -197,11 +198,11 @@ final class DisplaySafetyTests: XCTestCase {
             pixelHeight: Int(bounds.height),
             rotation: 0,
             mirroredTo: mirroredTo,
-            modeWidth: modeWidth ?? Int(bounds.width),
-            modeHeight: Int(bounds.height),
-            modePixelWidth: Int(bounds.width),
-            modePixelHeight: Int(bounds.height),
-            refreshRate: refreshRate)
+            modeWidth: mode ? modeWidth ?? Int(bounds.width) : 0,
+            modeHeight: mode ? Int(bounds.height) : 0,
+            modePixelWidth: mode ? Int(bounds.width) : 0,
+            modePixelHeight: mode ? Int(bounds.height) : 0,
+            refreshRate: mode ? refreshRate : 0)
     }
 
     private func configuration(
@@ -260,6 +261,29 @@ final class DisplaySafetyTests: XCTestCase {
         XCTAssertNotNil(failure([]))
         XCTAssertNotNil(failure([userDisplay(active: false)]))
         XCTAssertNotNil(failure([userDisplay()], foreign: [99_222]))
+        // An active display needs finite positive bounds, and some active display needs a mode.
+        XCTAssertNotNil(failure([userDisplay(), userDisplay(id: 6, main: false, bounds: .zero)]))
+        XCTAssertNotNil(failure([userDisplay(main: true, mode: false)]))
+        XCTAssertNotNil(failure([userDisplay(), userDisplay(id: 6, main: false, modeWidth: 0)]))
+    }
+
+    /// #71: a Sidecar iPad is an active user display that publishes no CoreGraphics mode.
+    func testActiveDisplayWithoutAnyModeIsAdmittedBesideAModedDisplay() {
+        let sidecar = userDisplay(id: 6, main: false,
+                                  bounds: CGRect(x: 1_920, y: 0, width: 1_366, height: 1_024), mode: false)
+        let withSidecar = configuration([userDisplay(), sidecar])
+        XCTAssertNil(Stage.admissionFailure(configuration: withSidecar, foreignDisplayIDs: []))
+        XCTAssertNotNil(Stage.admissionFailure(configuration: withSidecar, foreignDisplayIDs: [99_222]))
+        // Its missing mode is still part of the preserved topology: unchanged passes, a change refuses.
+        XCTAssertNil(publicationFailure(before: withSidecar, after: withSidecar))
+        let moved = configuration([userDisplay(), userDisplay(
+            id: 6, main: false, bounds: CGRect(x: 3_200, y: 0, width: 1_366, height: 1_024), mode: false)])
+        XCTAssertTrue(publicationFailure(before: withSidecar, after: moved)?
+            .contains("user display 6 changed bounds") == true)
+        let moded = configuration([userDisplay(), userDisplay(
+            id: 6, main: false, bounds: CGRect(x: 1_920, y: 0, width: 1_366, height: 1_024))])
+        XCTAssertTrue(publicationFailure(before: withSidecar, after: moded)?
+            .contains("display mode") == true)
     }
 
     func testCheckedInventoryDistinguishesReadableEmptyFromFailure() throws {

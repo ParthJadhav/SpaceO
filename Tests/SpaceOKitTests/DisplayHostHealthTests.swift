@@ -144,9 +144,9 @@ final class DisplayHostHealthTests: XCTestCase {
     }
 
     private func sample(_ time: Double = 100, cpu: Double = 10, pressure: UInt32 = 1,
-                        swap: UInt64 = 50, pid: Int32 = 1,
+                        swap: UInt64 = 50, swapouts: UInt64 = 100, pid: Int32 = 1,
                         start: String = "start", launches: UInt64 = 1) -> DisplayHostHealthSample {
-        .init(uptime: time, pressure: pressure, swapins: swap, swapouts: 100,
+        .init(uptime: time, pressure: pressure, swapins: swap, swapouts: swapouts,
               services: Dictionary(uniqueKeysWithValues: DisplayHostHealthSampler.services.enumerated().map {
                   ($0.element, .running(pid: pid + Int32($0.offset), start: start, cpuSeconds: cpu, launches: launches))
               }))
@@ -188,11 +188,39 @@ final class DisplayHostHealthTests: XCTestCase {
         XCTAssertEqual(try DisplayHostHealthSample.assess(sample(), sample(105)).state, .ready)
         for (after, reason) in [(sample(105, cpu: 11.25), "colorsync_busy"),
                                 (sample(105, pressure: 2), "memory_pressure"),
-                                (sample(105, swap: 51), "swap_activity")] {
+                                (sample(105, swapouts: 101), "swap_activity"),
+                                (sample(105, swap: 51, swapouts: 101), "swap_activity"),
+                                (sample(105, swap: 50 + 1_025), "swap_activity"),
+                                (sample(105, pressure: 2, swap: 51), "memory_pressure")] {
             let report = try DisplayHostHealthSample.assess(sample(), after)
             XCTAssertEqual(report.state, .blocked)
             XCTAssertTrue(report.reasons.contains(reason))
         }
+    }
+
+    /// #64/#71: a long-running Mac with old pages in swap reads a few back at normal pressure
+    /// and swaps nothing out. Those page-ins must not refuse (and latch) display work.
+    func testOccasionalSwapInsAtNormalPressureWithoutSwapOutsAreAdmitted() throws {
+        for swapins: UInt64 in [1, 4, 12, 71, 1_024] {
+            let report = try DisplayHostHealthSample.assess(sample(), sample(105, swap: 50 + swapins))
+            XCTAssertEqual(report.state, .ready, "\(swapins)")
+            XCTAssertEqual(report.reasons, [], "\(swapins)")
+            XCTAssertEqual(report.swapinsDelta, swapins)
+            XCTAssertEqual(report.swapoutsDelta, 0)
+        }
+        // A monitor fed the reported pattern stays ready instead of tripping the circuit.
+        let clock = Clock()
+        let monitor = DisplayHostHealth(sample: { throw DisplayHostHealthSample.Unknown() },
+                                       now: { clock.value },
+                                       onFailure: { XCTFail("unexpected trip: \($0)") })
+        var total: UInt64 = 50
+        for (index, swapins) in ([0, 4, 0, 0, 71, 0, 12, 0] as [UInt64]).enumerated() {
+            let time = 100 + Double(index) * 5
+            clock.value = time
+            total += swapins
+            monitor.accept(sample(time, swap: total))
+        }
+        XCTAssertEqual(monitor.report.state, .ready)
     }
 
     func testUnknownCountersNeverBecomeHealthy() {
