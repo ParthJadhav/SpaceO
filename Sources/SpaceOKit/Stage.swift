@@ -831,20 +831,25 @@ public final class Stage: @unchecked Sendable {
             userConfigurationAfter: try checkedUserDisplayConfiguration())
     }
 
-    /// Requires a readable user display graph with at least one active display. Inactive
-    /// displays are admitted only as mirror followers, whose mode belongs to their master.
+    /// Requires a readable user display graph with at least one active display that has a
+    /// display mode. Inactive displays are admitted only as mirror followers, whose mode
+    /// belongs to their master. Every display needs finite positive bounds; another display
+    /// may publish no CoreGraphics mode at all (a Sidecar iPad, #71), and the publication
+    /// check still refuses if that missing mode or any other field changes.
     static func admissionFailure(
         configuration: UserDisplayConfiguration, foreignDisplayIDs: [CGDirectDisplayID]
     ) -> String? {
-        guard !configuration.displays.isEmpty,
-              configuration.displays.contains(where: { $0.active }),
-              configuration.displays.allSatisfy({
-                  ($0.active || $0.mirroredTo != 0)
-                     && $0.bounds.width.isFinite && $0.bounds.height.isFinite
-                     && $0.bounds.origin.x.isFinite && $0.bounds.origin.y.isFinite
-                     && $0.bounds.width > 0 && $0.bounds.height > 0
-                     && $0.modeWidth > 0 && $0.modeHeight > 0
-              }) else { return "user display configuration has no qualified active display or is unreadable" }
+        let unreadable = "user display configuration has no qualified active display or is unreadable"
+        let hasMode: (UserDisplayConfiguration.Display) -> Bool = { $0.modeWidth > 0 && $0.modeHeight > 0 }
+        guard configuration.displays.contains(where: { $0.active && hasMode($0) }) else { return unreadable }
+        if let display = configuration.displays.first(where: {
+            !(($0.active || $0.mirroredTo != 0)
+                && $0.bounds.width.isFinite && $0.bounds.height.isFinite
+                && $0.bounds.origin.x.isFinite && $0.bounds.origin.y.isFinite
+                && $0.bounds.width > 0 && $0.bounds.height > 0
+                && (hasMode($0) || ($0.modeWidth == 0 && $0.modeHeight == 0
+                                    && $0.modePixelWidth == 0 && $0.modePixelHeight == 0)))
+        }) { return unreadable + " (display \(display.id))" }
         guard foreignDisplayIDs.isEmpty else {
             return "unowned SpaceO displays are still online; refusing another attachment"
         }

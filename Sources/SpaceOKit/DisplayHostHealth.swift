@@ -41,6 +41,10 @@ struct DisplayHostHealthSample: Sendable {
     let swapouts: UInt64
     let services: [String: Service]
 
+    /// Swap-in pages tolerated in one 4-10 second interval when pressure is normal and nothing
+    /// is swapped out (16 MiB with 16 KiB pages). Observed benign page-ins were at most 71.
+    static let maximumQuietSwapinsPerInterval: UInt64 = 1_024
+
     static func assess(_ before: Self, _ after: Self) throws -> DisplayHostHealthReport {
         let elapsed = after.uptime - before.uptime
         guard elapsed.isFinite, (4...10).contains(elapsed),
@@ -76,7 +80,10 @@ struct DisplayHostHealthSample: Sendable {
         var reasons: [String] = []
         if before.pressure != 1 || after.pressure != 1 { reasons.append("memory_pressure") }
         if cpu >= 50 { reasons.append("colorsync_busy") }
-        if swapins > 0 || swapouts > 0 { reasons.append("swap_activity") }
+        // Swap-outs are new paging under memory demand. Swap-ins alone read back pages a
+        // long-running Mac swapped out earlier (#64, #71); a few per interval at normal
+        // pressure are not unhealthy, but a sustained swap-in burst still refuses.
+        if swapouts > 0 || swapins > Self.maximumQuietSwapinsPerInterval { reasons.append("swap_activity") }
         return .init(state: reasons.isEmpty ? .ready : .blocked, reasons: reasons,
                      colorsyncCPUPercent: cpu, memoryPressure: after.pressure,
                      swapinsDelta: swapins, swapoutsDelta: swapouts)

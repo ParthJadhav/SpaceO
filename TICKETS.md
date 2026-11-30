@@ -24,6 +24,16 @@ Status definitions:
 
 ## Active milestone
 
+### November 30 report-driven host-health and Sidecar fix (#64, #71)
+
+- Done by owner direction: swap-ins alone (at most 1,024 pages per sample, normal pressure, no
+  swap-outs) no longer refuse or latch display work. Swap-outs, larger swap-in bursts, memory
+  pressure and ColorSync load are unchanged. Deterministic tests cover the reported counts.
+- Done: an active display without any CoreGraphics mode (reported for Sidecar) is admitted beside
+  an active display that has one. Not verified on Sidecar hardware; the refusal now names the
+  display, so a different Sidecar shape can be diagnosed from the next report.
+- Open: #71's idle-display retention and doctor's swap-in preview; #70's user-display shift.
+
 ### November 8 maintenance release 1.0.10
 
 - Merged the untangle refactor #67 (one definition per MCP tool, shared limits, dead code and
@@ -68,8 +78,8 @@ Status definitions:
 - Open: on a memory-constrained Mac (about 7 GB of swap, pressure moving between normal and
   warning), the swap and pressure gates trip during ordinary display use. A tripped daemon then
   refuses input, destroy and stop until operator recovery (quit the agent apps, end the idle
-  daemon, `safety clear-host-health`). The policy is the owner's decision; the gates are
-  unchanged.
+  daemon, `safety clear-host-health`). The policy is the owner's decision; pressure and
+  swap-out gates are unchanged, and swap-ins alone are tolerated since the #71 fix.
 
 ### October 15–16 maintenance release 1.0.8
 
