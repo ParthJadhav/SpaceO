@@ -36,6 +36,9 @@ Status definitions:
 - Prepared 1.0.11 by owner direction with #72 and a qualification exception for the full live
   suite, the computer-use matrix, signed-artifact behavior qualification and Sidecar/long-uptime
   hardware runs. See the [preparation record](docs/validation/2026-11-30-release-1.0.11.md).
+- Published 1.0.11 as latest from tag object `66982eb` (run 46385902393, first attempt). The
+  candidate and all five public downloads passed independent verification; see the
+  [publication record](docs/validation/2026-11-30-publication-1.0.11.md).
 
 ### November 8 maintenance release 1.0.10
 

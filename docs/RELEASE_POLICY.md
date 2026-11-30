@@ -146,7 +146,8 @@ approval, or instructing users to disable Gatekeeper or SIP.
 
 ## Current status
 
-Version `1.0.11` is prepared as an **owner-directed maintenance release with a qualification
+Version `1.0.11` is [published as latest](https://github.com/ParthJadhav/SpaceO/releases/tag/v1.0.11)
+as an **owner-directed maintenance release with a qualification
 exception**. On November 30, 2026 the owner directed that the fix for
 [#71](https://github.com/ParthJadhav/SpaceO/issues/71) be tested, merged and deployed through the
 existing authorized release process. This is recorded as GO to construct and publish 1.0.11 from
@@ -159,7 +160,9 @@ signed-artifact behavior qualification, and no Sidecar or long-uptime swap hardw
 release was prepared from an agent session on the owner's active desktop, where those runs are
 not permitted. It does not relabel any of them as passed or approve a runtime safety bypass. See
 the [1.0.11 notes](RELEASE_NOTES_1.0.11.md) and
-[preparation record](validation/2026-11-30-release-1.0.11.md).
+[preparation record](validation/2026-11-30-release-1.0.11.md). The exact signed candidate and all five
+unauthenticated public downloads passed provenance and distribution verification through the
+normal protected approvals; see the [publication record](validation/2026-11-30-publication-1.0.11.md).
 
 Version `1.0.10` remains [published for rollback](https://github.com/ParthJadhav/SpaceO/releases/tag/v1.0.10)
 as an **owner-directed maintenance release with a qualification exception**. On November 8, 2026, after the untangle refactor ([#67](https://github.com/ParthJadhav/SpaceO/pull/67))
