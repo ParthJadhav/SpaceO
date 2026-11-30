@@ -147,13 +147,12 @@ lifecycle waits and creation limits. See [display safety](docs/DISPLAY_SAFETY.md
 The current source monitors host health during display use and keeps one idle display for
 reuse. Explicit `spaceo pool trim --operator` retires idle displays without ending active
 sessions. New display creation is capped at 4/minute, 12/ten minutes and 32/rolling day.
-The 1.0.10 maintenance update stops a WindowServer report from earlier in the boot from blocking
-display creation until a restart, now that 1.0.9 bounded display identities and
-`sudo spaceo safety clean-display-identities --apply --operator` removes what earlier versions
-left (RA-057). Current ColorSync load, memory pressure, swap and creation budgets still refuse.
-It is owner-directed with an explicit qualification exception: the full live suite, the
-computer-use matrix and signed-artifact behavior qualification were not run for it. Version
-1.0.4 remains unpublished; see the [1.0.10 release notes](docs/RELEASE_NOTES_1.0.10.md).
+The 1.0.11 maintenance update stops an occasional swap-in on a long-running Mac from latching
+the display safety circuit, and stops a connected Sidecar iPad from refusing every session
+(#71). Swap-outs, larger swap-in bursts, memory pressure, ColorSync load and creation budgets
+still refuse. It is owner-directed with an explicit qualification exception: the full live
+suite, the computer-use matrix and signed-artifact behavior qualification were not run for it.
+Version 1.0.4 remains unpublished; see the [1.0.11 release notes](docs/RELEASE_NOTES_1.0.11.md).
 
 **Or drive an app yourself from the CLI**
 

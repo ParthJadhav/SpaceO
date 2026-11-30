@@ -33,6 +33,9 @@ Status definitions:
   an active display that has one. Not verified on Sidecar hardware; the refusal now names the
   display, so a different Sidecar shape can be diagnosed from the next report.
 - Open: #71's idle-display retention and doctor's swap-in preview; #70's user-display shift.
+- Prepared 1.0.11 by owner direction with #72 and a qualification exception for the full live
+  suite, the computer-use matrix, signed-artifact behavior qualification and Sidecar/long-uptime
+  hardware runs. See the [preparation record](docs/validation/2026-11-30-release-1.0.11.md).
 
 ### November 8 maintenance release 1.0.10
 

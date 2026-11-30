@@ -6,6 +6,8 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ## [Unreleased]
 
+## [1.0.11] - 2026-11-30
+
 - A Mac that has been up for days no longer latches the display safety circuit on an occasional
   swap-in (#64, #71). Reading old pages back from swap, at normal memory pressure with nothing
   swapped out, is admitted up to 1,024 pages per five-second sample. Any swap-out, a larger
@@ -14,6 +16,10 @@ All notable user-visible changes are recorded here. SpaceO follows
   publishes no CoreGraphics display mode is admitted when another active display has one; it
   still needs readable, positive bounds, and any change to it during display creation still
   refuses. The refusal now names the display that failed.
+
+Owner-directed maintenance release with a qualification exception: the full live suite, the
+computer-use matrix, signed-artifact behavior qualification and a Sidecar or long-uptime swap
+hardware run were not done for this release. See the [release notes](docs/RELEASE_NOTES_1.0.11.md).
 
 ## [1.0.10] - 2026-11-08
 
