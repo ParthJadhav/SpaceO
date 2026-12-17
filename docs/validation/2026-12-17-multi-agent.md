@@ -78,6 +78,12 @@ changes. They cannot establish how WindowServer will restore a physical monitor.
   and zero displays after final trim. The clients send no application input. Ten additional
   consecutive runs passed, covering 120 rounds and 480 session lifecycles in the repeated
   portion alone.
+- After a CI timeout, running the socket fixture with a constrained Swift cooperative
+  pool reproduced a four-second timeout on `f4e907e`. The in-process daemon shares that
+  pool with its test clients. Moving blocking socket, subprocess and semaphore waits to
+  Dispatch let the daemon answer. Both socket tests passed 20 consecutive constrained runs
+  with the original deadlines and concurrency. To repeat after building the debug tests,
+  run `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 xcrun xctest -XCTest SpaceOKitTests.MultiControllerSocketTests .build/debug/SpaceOKitTests.xctest`.
 - A four-tile observer fixture counts one bounds read in a list and requires the next list
   to see a changed origin. A disconnect during attachment leaves a reusable screen without
   a session. A disconnect between batch steps preserves the earlier receipt.

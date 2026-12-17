@@ -34,9 +34,21 @@ final class MultiControllerSocketTests: XCTestCase {
         func advance() { lock.withLock { date.addTimeInterval(5) } }
     }
 
+    // The daemon needs Swift's cooperative executor to answer these same clients.
+    // Blocking all of its workers on socket, process or fence waits starves the daemon.
+    private static func runBlocking<T: Sendable>(
+        _ work: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try work() })
+            }
+        }
+    }
+
     // Only inventory calls leave the test process. Mutations are sent directly to the
     // fixture socket, so a client attempting daemon auto-start cannot create a display.
-    private func inventory(_ command: [String], socket: String, home: URL, stdin: String = "") throws -> Data {
+    private static func inventory(_ command: [String], socket: String, home: URL, stdin: String = "") throws -> Data {
         let process = Process()
         process.executableURL = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
             .appendingPathComponent("spaceo")
@@ -123,7 +135,7 @@ final class MultiControllerSocketTests: XCTestCase {
                 : TestController.request(cmd, session: id, leaseID: keys[i])
         }
         @Sendable func send(_ request: Request, timeout: Double = 4) async throws -> Response {
-            try await Task.detached { try Transport.send(request, to: socket, timeout: timeout) }.value
+            try await Self.runBlocking { try Transport.send(request, to: socket, timeout: timeout) }
         }
         for i in 0..<2 {
             let created = try await send(request("session.create", i))
@@ -131,7 +143,7 @@ final class MultiControllerSocketTests: XCTestCase {
         }
         let first = try XCTUnwrap(try store.load()?.sessions.first)
         let third = Task { try await send(request("session.create", 2), timeout: 9) }
-        let attaching = await Task.detached { attach.started() }.value
+        let attaching = try await Self.runBlocking { attach.started() }
         XCTAssertTrue(attaching)
         clock.advance()
         var wrong = request("session.heartbeat", 0)
@@ -158,7 +170,9 @@ final class MultiControllerSocketTests: XCTestCase {
         XCTAssertEqual(rows.count, 4)
         XCTAssertEqual(Set(rows.map(\.displayID)).count, 2)
         XCTAssertEqual(rows.filter { $0.redacted != true }.map(\.id), ["s-1"])
-        let cli = try inventory(["session", "list", "--json"], socket: socket, home: root)
+        let cli = try await Self.runBlocking {
+            try Self.inventory(["session", "list", "--json"], socket: socket, home: root)
+        }
         let cliRows = try XCTUnwrap(Wire.decoder.decode(Response.self, from: cli).sessions)
         XCTAssertEqual(cliRows.count, 4)
         XCTAssertTrue(cliRows.allSatisfy { $0.redacted == true })
@@ -167,7 +181,9 @@ final class MultiControllerSocketTests: XCTestCase {
         {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"spaceo_session_list","arguments":{}}}
 
         """
-        let mcp = try inventory(["mcp"], socket: socket, home: root, stdin: messages)
+        let mcp = try await Self.runBlocking {
+            try Self.inventory(["mcp"], socket: socket, home: root, stdin: messages)
+        }
         let result = try XCTUnwrap(mcp.split(separator: 10).last)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result)) as? [String: Any])
         XCTAssertEqual(body["id"] as? Int, 2)
@@ -183,7 +199,7 @@ final class MultiControllerSocketTests: XCTestCase {
         var cleanup = Request(cmd: "pool.trim")
         cleanup.operatorScope = true
         let trimming = Task { try await send(cleanup, timeout: 9) }
-        let retiring = await Task.detached { trim.started() }.value
+        let retiring = try await Self.runBlocking { trim.started() }
         XCTAssertTrue(retiring)
         let heartbeat = try await send(request("session.heartbeat", 1), timeout: 2)
         XCTAssertTrue(heartbeat.ok, heartbeat.error ?? "")
