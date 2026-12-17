@@ -4,6 +4,18 @@ import XCTest
 @testable import SpaceOKit
 
 final class TransportDeadlineTests: XCTestCase {
+    func testHandlerHandoffDoesNotRestartHeartbeatBudget() throws {
+        var pair = [Int32](repeating: -1, count: 2)
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { return XCTFail("socketpair") }
+        defer { close(pair[0]); close(pair[1]) }
+        let waiter = Transport.Server.AdmissionWaiter(fd: pair[0],
+            request: .success(Request(cmd: "session.heartbeat")), receivedAt: .now() - .milliseconds(800))
+        let admission = Transport.CommandAdmission(waiter.fd, timeout: 2, receivedAt: waiter.receivedAt)
+        XCTAssertLessThanOrEqual(try admission.remaining(), 1.2)
+        XCTAssertThrowsError(try Transport.CommandAdmission(waiter.fd, timeout: 0.5,
+                                                            receivedAt: waiter.receivedAt).remaining())
+    }
+
     func testCancellablePollChecksStopWithoutSocketReadiness() {
         let pipe = Pipe()
         defer { try? pipe.fileHandleForReading.close(); try? pipe.fileHandleForWriting.close() }

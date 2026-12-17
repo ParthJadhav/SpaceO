@@ -144,8 +144,9 @@ make install                 # installs ~/.local/bin/spaceo
 
 Virtual-display creation uses runtime capability checks on macOS 14 and later, with bounded
 lifecycle waits and creation limits. See [display safety](docs/DISPLAY_SAFETY.md).
-The current source monitors host health during display use and keeps one idle display for
-reuse. Explicit `spaceo pool trim --operator` retires idle displays without ending active
+The current source monitors host health during display use and keeps the most recently
+emptied display for up to five minutes of reuse. Run `spaceo doctor --sample-health` to check
+current pressure, swap and ColorSync without creating a session. Explicit `spaceo pool trim --operator` retires idle displays without ending active
 sessions. New display creation is capped at 4/minute, 12/ten minutes and 32/rolling day.
 The 1.0.11 maintenance update stops an occasional swap-in on a long-running Mac from latching
 the display safety circuit, and stops a connected Sidecar iPad from refusing every session

@@ -297,6 +297,7 @@ func installedViewer() -> DoctorReport.ViewerInstallation? {
 }
 
 func runDoctor() -> Never {
+    let preview = args.bool("sample-health") ? DisplayHostHealthReport.preview() : nil
     let capabilities = Capabilities()
     // One probe decides the daemon's state. A timeout on a socket something is listening on is a
     // busy daemon, not an absent one: its displays are not orphans and nothing may be cleaned up.
@@ -319,7 +320,8 @@ func runDoctor() -> Never {
     let daemonMatchesCLI = daemonIsRunning ? RuntimeIdentity.matches(
         daemonRuntime, executableBuildUUID: cliExecutableBuildUUID,
         executableSHA256: cliExecutableSHA256) : nil
-    let attachedSpaceODisplays = Stage.spaceODisplayIDs()
+    let inventory = try? Stage.inspectDisplayInventory(rejectedLayout: daemonRuntime?.displaySafety?.rejectedLayout)
+    let attachedSpaceODisplays = inventory?.spaceO ?? []
     let orphanedDisplayIDs = DoctorReport.orphanedDisplays(
         attached: attachedSpaceODisplays, daemon: daemonState,
         daemonDisplayIDs: Set(daemonResponse?.displays?.map(\.displayID) ?? []))
@@ -367,9 +369,9 @@ func runDoctor() -> Never {
         launchAgentInstalled: supervision.installed, launchAgentRunning: supervision.running,
         logPath: logURL.path, logBytes: logSize,
         spaceODisplayIDs: attachedSpaceODisplays, orphanedDisplayIDs: orphanedDisplayIDs,
-        userOnlineDisplayIDs: Stage.nonSpaceOOnlineDisplayIDs(),
-        userActiveDisplayIDs: Stage.nonSpaceOActiveDisplayIDs(),
-        mirroredDisplayIDs: Stage.mirroredNonSpaceODisplayIDs(),
+        userOnlineDisplayIDs: inventory?.userOnline ?? [],
+        userActiveDisplayIDs: inventory?.userActive ?? [],
+        mirroredDisplayIDs: inventory?.mirrored ?? [],
         mcpClients: mcpClients, viewer: viewer, viewerSearchPaths: viewerSearchPaths(),
         diskBytes: spaceoDiskBytes, diskRoot: spaceoRoot?.path,
         orphanProfileDirectories: orphanProfileDirectories,
@@ -377,10 +379,13 @@ func runDoctor() -> Never {
         focusLine: AttentionMitigation.focusStatusLine(focusActive: nil))
     report.logging = LoggingSettings.load()
     report.displaySafety = Stage.displaySafetyStatus()
+    report.hostHealthPreview = preview
+    report.displayInventoryAvailable = inventory != nil
+    report.displayAdmissionFailure = inventory == nil ? "Display inventory is unavailable or timed out" : inventory?.admissionFailure
     report.displayIdentityResidue = DisplayIdentityResidue.scan()
     let doctorOK = effectiveCanDrive && (!daemonIsRunning || daemonMatchesCLI == true)
         && !daemonUnresponsive
-        && report.effectiveDisplaySafety?.allowsCreation == true
+        && report.effectiveDisplaySafety?.allowsCreation == true && !report.hasDisplayBlocker
         && (!args.bool("interactive") || permissionReadiness.state == "ready")
 
     if !args.hasJSON { print(report.render()) }
@@ -508,7 +513,7 @@ func doctorPayload(report: DoctorReport, ok: Bool, capabilities: Capabilities,
         } ?? NSNull()
     }
     var readinessPayload = ((try? JSONSerialization.jsonObject(with: Wire.encoder.encode(report.readiness))) as? [String: Any]) ?? [:]
-    if let safety = report.effectiveDisplaySafety, !safety.allowsCreation {
+    if report.hasDisplayBlocker {
         readinessPayload["state"] = "blocked"
         readinessPayload["blockers"] = report.blockers.map(\.code)
         readinessPayload["nextAction"] = report.blockers.first?.next
@@ -520,6 +525,10 @@ func doctorPayload(report: DoctorReport, ok: Bool, capabilities: Capabilities,
         "ok": ok,
         "readiness": readinessPayload,
         "displaySafety": safetyPayload,
+        "displayAdmissionFailure": report.displayAdmissionFailure as Any? ?? NSNull(),
+        "hostHealthPreview": report.hostHealthPreview.flatMap {
+            try? JSONSerialization.jsonObject(with: Wire.encoder.encode($0))
+        } ?? NSNull(),
         "displayIdentityResidue": report.displayIdentityResidue.flatMap {
             try? JSONSerialization.jsonObject(with: Wire.encoder.encode($0))
         } ?? NSNull(),
@@ -549,6 +558,7 @@ func doctorPayload(report: DoctorReport, ok: Bool, capabilities: Capabilities,
         ],
         "daemon": daemonPayload,
         "displays": [
+            "inventoryAvailable": report.displayInventoryAvailable,
             "spaceO": report.spaceODisplayIDs,
             "orphanedSpaceO": report.orphanedDisplayIDs,
             "daemonDeferredRetirement": report.deferredRetirementDisplayIDs,

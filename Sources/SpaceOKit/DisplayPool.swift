@@ -7,7 +7,9 @@ import CoreGraphics
 /// A virtual display costs the WindowServer a full framebuffer to composite, so one display per
 /// agent does not scale. The pool packs `sessionsPerDisplay` sessions onto each display and
 /// can retain an empty display so successive tasks reuse a stable framebuffer.
-public final class DisplayPool {
+/// All mutable occupancy and accounting state, including access to the factory and
+/// retirement hooks, is serialized by the pool lock. Reports copy values under that lock.
+public final class DisplayPool: @unchecked Sendable {
 
     /// A tile reservation. The frame is derived from the stage's live bounds rather than
     /// cached, so it stays correct if the display arrangement shifts underneath us.
@@ -15,9 +17,13 @@ public final class DisplayPool {
         public let stage: Stage
         public let index: Int
         public let capacity: Int
+        // An index can be reused while a previous controller still holds a copy of its slot.
+        fileprivate let reservation = UUID()
 
-        public var frame: CGRect {
-            TileLayout.rect(in: stage.bounds, capacity: capacity, index: index) ?? stage.bounds
+        public var frame: CGRect { frame(in: stage.bounds) }
+
+        func frame(in bounds: CGRect) -> CGRect {
+            TileLayout.rect(in: bounds, capacity: capacity, index: index) ?? bounds
         }
         public var isExclusive: Bool { capacity == 1 }
     }
@@ -30,7 +36,9 @@ public final class DisplayPool {
         /// the cost was incurred when we asked for the pixels.
         let pixels: Int
         let size: CGSize
-        var taken: Set<Int> = []
+        var taken: [Int: UUID] = [:]
+        var idleSince: DispatchTime?
+        var retirementRetry: UUID?
         init(stage: Stage, capacity: Int, size: CGSize) {
             self.stage = stage
             self.capacity = capacity
@@ -39,7 +47,15 @@ public final class DisplayPool {
         }
         var isFull: Bool { taken.count >= capacity }
         var isEmpty: Bool { taken.isEmpty }
-        var free: Int? { (0..<capacity).first { !taken.contains($0) } }
+        var free: Int? { (0..<capacity).first { taken[$0] == nil } }
+
+        func reserve(_ index: Int) -> Slot {
+            let slot = Slot(stage: stage, index: index, capacity: capacity)
+            idleSince = nil
+            retirementRetry = nil
+            taken[index] = slot.reservation
+            return slot
+        }
     }
 
     /// How a `Stage` is built. Injectable so allocation behavior can be tested without asking the
@@ -59,7 +75,8 @@ public final class DisplayPool {
     /// How many sessions share one display. Changing it affects displays created afterwards;
     /// existing displays keep the capacity they were built with, because re-tiling underneath
     /// a running agent would move its windows out from under it.
-    public private(set) var sessionsPerDisplay: Int
+    private var configuredCapacity: Int
+    public var sessionsPerDisplay: Int { lock.withLock { configuredCapacity } }
     public let displaySize: CGSize
     public let hiDPI: Bool
     public let budget: ResourceBudget
@@ -69,7 +86,7 @@ public final class DisplayPool {
                 hiDPI: Bool = true,
                 budget: ResourceBudget = .fromEnvironment(),
                 stageFactory: StageFactory? = nil) {
-        self.sessionsPerDisplay = max(1, sessionsPerDisplay)
+        self.configuredCapacity = max(1, sessionsPerDisplay)
         self.displaySize = displaySize
         self.hiDPI = hiDPI
         self.budget = budget
@@ -87,7 +104,7 @@ public final class DisplayPool {
          stageFactory: StageFactory? = nil,
          stageRetirer: @escaping @Sendable (Stage) -> Bool,
          retirementNow: @escaping @Sendable () -> DispatchTime = { DispatchTime.now() }) {
-        self.sessionsPerDisplay = max(1, sessionsPerDisplay)
+        self.configuredCapacity = max(1, sessionsPerDisplay)
         self.displaySize = displaySize
         self.hiDPI = hiDPI
         self.budget = budget
@@ -107,10 +124,28 @@ public final class DisplayPool {
             throw SpaceOError.badRequest("sessions per display must be a positive integer")
         }
         _ = try budget.validateDisplaySize(displaySize, capacity: value)
-        lock.withLock { sessionsPerDisplay = value }
+        lock.withLock { configuredCapacity = value }
     }
 
     // MARK: - Allocation
+
+    /// Advisory only. Let the manager yield while a *new* display would need to settle.
+    /// No reservation is made here, so every wake must reconsider reuse and pool limits.
+    func checkAdditionalAttachment(preset: String) throws {
+        let size = try Self.presetSize(preset).flatMap { $0 } ?? displaySize
+        let witness = lock.withLock { () -> Stage? in
+            guard let existing = displays.first(where: { $0.stage.isValid }),
+                  displays.count < budget.maximumDisplays,
+                  usageLocked().sessions < budget.maximumSessions else { return nil }
+            let reusable = displays.contains { display in
+                if preset == "shared" { return !display.isFull && display.stage.isValid }
+                return display.isEmpty && display.capacity == 1
+                    && display.size == size && display.stage.isValid
+            }
+            return reusable ? nil : existing.stage
+        }
+        try witness?.checkAdditionalAttachment()
+    }
 
     /// Reserve a tile, reusing a display that has room before making a new one.
     ///
@@ -125,15 +160,14 @@ public final class DisplayPool {
            let index = existing.free {
             try existing.stage.requireAllocationReady()
             try budget.admitSession(usage: usageLocked())
-            existing.taken.insert(index)
-            return Slot(stage: existing.stage, index: index, capacity: existing.capacity)
+            return existing.reserve(index)
         }
 
         pruneCreationWindowLocked()
         try budget.admitSession(usage: usageLocked())
-        let dimensions = try budget.validateDisplaySize(displaySize, capacity: sessionsPerDisplay)
+        let dimensions = try budget.validateDisplaySize(displaySize, capacity: configuredCapacity)
         try budget.admitDisplay(size: displaySize,
-                                capacity: sessionsPerDisplay,
+                                capacity: configuredCapacity,
                                 usage: usageLocked(),
                                 rateWindowClearsIn: rateWindowClearsInLocked())
 
@@ -145,11 +179,10 @@ public final class DisplayPool {
         AgentActivity.claim(spaces: stage.retirementSpaces)
 
         let occupancy = Occupancy(stage: stage,
-                                  capacity: sessionsPerDisplay,
+                                  capacity: configuredCapacity,
                                   size: CGSize(width: Int(dimensions.width), height: Int(dimensions.height)))
-        occupancy.taken.insert(0)
         displays.append(occupancy)
-        return Slot(stage: stage, index: 0, capacity: occupancy.capacity)
+        return occupancy.reserve(0)
     }
 
     /// Reserve a whole new display for one session, optionally at a caller-chosen size.
@@ -174,8 +207,7 @@ public final class DisplayPool {
             $0.isEmpty && $0.capacity == 1 && $0.size == validatedSize && $0.stage.isValid
         }) {
             try idle.stage.requireAllocationReady()
-            idle.taken.insert(0)
-            return Slot(stage: idle.stage, index: 0, capacity: 1)
+            return idle.reserve(0)
         }
         try budget.admitDisplay(size: size, capacity: 1, usage: usageLocked(),
                                 rateWindowClearsIn: rateWindowClearsInLocked())
@@ -187,9 +219,8 @@ public final class DisplayPool {
         AgentActivity.claim(spaces: stage.retirementSpaces)
         let occupancy = Occupancy(stage: stage, capacity: 1,
                                   size: validatedSize)
-        occupancy.taken.insert(0)
         displays.append(occupancy)
-        return Slot(stage: stage, index: 0, capacity: 1)
+        return occupancy.reserve(0)
     }
 
     /// Session presets, in the order help and schemas list them.
@@ -245,22 +276,55 @@ public final class DisplayPool {
             return true
         }
         let occupancy = displays[position]
-        let wasReserved = occupancy.taken.remove(slot.index) != nil
+        if occupancy.taken[slot.index] == slot.reservation {
+            occupancy.taken.removeValue(forKey: slot.index)
+        } else if occupancy.retirementRetry != slot.reservation || retainEmpty {
+            return true
+        }
         guard occupancy.isEmpty else { return true }
         if retainEmpty {
             // Empty occupancies are ordered by their last transition to idle. Keeping the
             // oldest-created display forever made a newly used geometry attach and retire
             // again on every later task. Duplicate releases must not change that recency.
-            if wasReserved {
-                displays.remove(at: position)
-                displays.append(occupancy)
-            }
+            occupancy.idleSince = retirementNow()
+            displays.remove(at: position)
+            displays.append(occupancy)
             return true
         }
 
+        // Only the reservation whose immediate retirement failed can retry that release.
+        occupancy.retirementRetry = slot.reservation
         guard retire(occupancy) else { return false }
         displays.remove(at: position)
         return true
+    }
+
+    /// Schedule against the actual transition to idle. Churn on another tile cannot extend
+    /// a display's lifetime. Under the allocation lock, recheck both age and occupancy.
+    struct IdlePolicy {
+        let grace: UInt64
+        let retention: UInt64
+    }
+
+    private func idleDelays(_ policy: IdlePolicy) -> [(Occupancy, UInt64)] {
+        let now = retirementNow().uptimeNanoseconds
+        let newest = displays.last { $0.isEmpty && $0.idleSince != nil && $0.stage.isValid }
+        return displays.compactMap { display in
+            guard display.isEmpty, let since = display.idleSince?.uptimeNanoseconds else { return nil }
+            let age = now > since ? now - since : 0
+            let limit = display === newest ? max(policy.grace, policy.retention) : policy.grace
+            return (display, limit > age ? limit - age : 0)
+        }
+    }
+
+    func nextIdleRetirement(_ policy: IdlePolicy) -> UInt64? {
+        lock.withLock { idleDelays(policy).map { $0.1 }.min() }
+    }
+
+    func retireExpiredDisplays(_ policy: IdlePolicy) -> [CGDirectDisplayID] {
+        lock.withLock {
+            removeEmpty(idleDelays(policy).compactMap { $0.1 == 0 ? $0.0 : nil })
+        }
     }
 
     @discardableResult
@@ -271,6 +335,10 @@ public final class DisplayPool {
         let retained = Set(empty.filter { $0.stage.isValid }
             .suffix(max(0, retainedCount)).map { ObjectIdentifier($0.stage) })
         let retiring = empty.filter { !retained.contains(ObjectIdentifier($0.stage)) }
+        return removeEmpty(retiring)
+    }
+
+    private func removeEmpty(_ retiring: [Occupancy]) -> [CGDirectDisplayID] {
         let (retiredStages, stillAttached) = retireEach(retiring)
         displays.removeAll {
             retiredStages.contains(ObjectIdentifier($0.stage))

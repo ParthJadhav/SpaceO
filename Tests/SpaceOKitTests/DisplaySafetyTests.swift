@@ -111,6 +111,27 @@ final class DisplaySafetyTests: XCTestCase {
         XCTAssertEqual(backing.invalidationCount, 1)
     }
 
+    func testLastWarmDisplayExpiresWithoutAnOperator() async throws {
+        let backing = DisplayBacking(displayID: 90_059)
+        let stage = Stage(testingBacking: backing, onlineDisplayIDs: { backing.isAttached ? [backing.displayID] : [] })
+        let pool = DisplayPool(stageFactory: { _, _, _, _ in stage })
+        let manager = SessionManager(pool: pool, runJanitor: false,
+            idleDisplayGraceNanoseconds: 1_000_000, idleRetentionNanoseconds: 50_000_000,
+            sessionFactory: { AgentSession(id: $0, slot: $1) })
+        let created = await manager.handle(TestController.createRequest())
+        XCTAssertTrue(created.ok)
+        let destroyed = await manager.handle(TestController.request("session.destroy"))
+        XCTAssertTrue(destroyed.ok)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while pool.displayCount != 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(pool.displayCount, 0)
+        XCTAssertEqual(backing.invalidationCount, 1)
+        let count = await manager.count
+        XCTAssertEqual(count, 0)
+    }
+
     func testTrimPreservesActiveReservationsAndHealthFailurePreservesAllOwners() async throws {
         var nextID: UInt32 = 90_060
         let pool = DisplayPool(stageFactory: { _, _, _, _ in
@@ -284,6 +305,25 @@ final class DisplaySafetyTests: XCTestCase {
             id: 6, main: false, bounds: CGRect(x: 1_920, y: 0, width: 1_366, height: 1_024))])
         XCTAssertTrue(publicationFailure(before: withSidecar, after: moded)?
             .contains("display mode") == true)
+    }
+
+    func testOnlyExactInsertionIsEligibleForSettledRollback() throws {
+        let panel = userDisplay(bounds: CGRect(x: 0, y: 0, width: 1512, height: 982))
+        let frame = CGRect(x: 1512, y: 0, width: 1920, height: 1080)
+        func layout(_ x: CGFloat, _ y: CGFloat = -603, rate: Double = 60) -> Stage.UserDisplayConfiguration {
+            configuration([panel, userDisplay(id: 2, main: false,
+                bounds: CGRect(x: x, y: y, width: 2048, height: 1152), refreshRate: rate)])
+        }
+        let before = layout(1512), shifted = layout(3432)
+        XCTAssertNil(Stage.admissionFailure(configuration: before, foreignDisplayIDs: []))
+        XCTAssertTrue(shifted.displacedByInsertion(of: frame, from: before))
+        for changed in [before, layout(3431), layout(3432, -602), layout(3432, rate: 120), configuration([panel])] {
+            XCTAssertFalse(changed.displacedByInsertion(of: frame, from: before))
+        }
+        let key = try XCTUnwrap(before.fingerprint)
+        XCTAssertNotNil(Stage.admissionFailure(configuration: before, rejectedLayout: key, foreignDisplayIDs: []))
+        XCTAssertNil(Stage.admissionFailure(configuration: layout(-2048), rejectedLayout: key, foreignDisplayIDs: []))
+        XCTAssertTrue(publicationFailure(before: before, after: shifted)?.contains("changed bounds") == true)
     }
 
     func testCheckedInventoryDistinguishesReadableEmptyFromFailure() throws {

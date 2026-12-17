@@ -6,6 +6,25 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ## [Unreleased]
 
+- Session listings refresh only the caller's sessions. Other agents' windows, action details,
+  titles and handoff notes stay private. Operators can still inspect all sessions.
+- A late release cannot free a reused tile. While a second screen waits for ColorSync, another
+  agent can renew a lease or release its screen. Queued controller work now checks the client
+  connection and its admission deadline before starting. Renewals can also complete during
+  attachment, idle retirement and pool trimming, with live geometry omitted from the reply.
+- A disconnect during attachment releases the reservation before session publication. A
+  disconnected batch preserves completed steps and skips further actions.
+- A listing takes one display geometry observation per shared screen. Shorter safety journal
+  updates cover the old record in one write while retaining the same file lock.
+- The last idle display expires after five minutes. Other empty displays become eligible for
+  retirement after 15 seconds each. Reuse cancels expiration for that display (#71).
+- Paging and warning-level pressure on a verified idle graph now refuse temporarily. Expired
+  idle samples require fresh observations. Existing failures stay latched. Doctor
+  shows the paging limits and supports a read-only `--sample-health` preview (#64, #66, #71).
+- If macOS inserts the first virtual display between monitors and shifts a monitor by exactly
+  its width, SpaceO can remove that display after settling and verify restoration before
+  refusing the session. Unverified cleanup still blocks work (#70). Hardware validation pending.
+
 ## [1.0.11] - 2026-11-30
 
 - A Mac that has been up for days no longer latches the display safety circuit on an occasional

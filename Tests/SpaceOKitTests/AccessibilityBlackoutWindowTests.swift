@@ -471,6 +471,22 @@ final class AccessibilityBlackoutWindowTests: XCTestCase {
         var operatorList = Request(cmd: "session.list")
         operatorList.operatorScope = true
 
+        // Only visible sessions should spend the discovery budget. A controller polling
+        // inventory must not cause Accessibility work in every other controller's apps.
+        server.resetDiscoveryCounts()
+        var scoped = Request(cmd: "session.list")
+        scoped.controllerOwner = TestController.owner(id: ids[2])
+        let mine = await manager.handle(scoped)
+        XCTAssertTrue(mine.ok)
+        XCTAssertEqual(mine.sessions?.count, 3)
+        XCTAssertEqual(mine.sessions?.filter { $0.redacted == true }.count, 2)
+        XCTAssertEqual(mine.sessions?.first { $0.id == ids[2] }?.windows.count, 1)
+        XCTAssertEqual(server.discoveryCount, 1)
+        server.resetDiscoveryCounts()
+        let publicList = await manager.handle(Request(cmd: "session.list"))
+        XCTAssertEqual(publicList.sessions?.filter { $0.redacted == true }.count, 3)
+        XCTAssertEqual(server.discoveryCount, 0)
+
         // Every session gets a fair share of what remains, capped by its own discovery limit.
         server.resetDiscoveryCounts()
         let fresh = await manager.handle(operatorList)

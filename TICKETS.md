@@ -24,6 +24,18 @@ Status definitions:
 
 ## Active milestone
 
+### December 17 multi-agent and display reliability review
+
+- In verification — [issue dispositions, architecture assessment and qualification matrix](docs/validation/2026-12-17-multi-agent.md).
+  The work covers stale tile releases, scoped listings, controller admission, second-display
+  settling, idle retention, paging diagnostics and verified removal after display insertion.
+- Isolated follow-up — four controllers share two inert screens through the socket server.
+  A blocked attachment or trim permits lease renewal. Listing, reuse, disconnects, idle
+  wake, warning pressure and shorter journal writes have deterministic regression tests.
+- Still open — supervised multi-screen and pressure trials, #38's live evidence, Sidecar
+  hardware confirmation and the platform decision requested in #65. A verified rollback for
+  #70 still refuses the conflicting attachment. No automatic layout editing is supported.
+
 ### November 30 report-driven host-health and Sidecar fix (#64, #71)
 
 - Done by owner direction: swap-ins alone (at most 1,024 pages per sample, normal pressure, no
@@ -32,7 +44,7 @@ Status definitions:
 - Done: an active display without any CoreGraphics mode (reported for Sidecar) is admitted beside
   an active display that has one. Not verified on Sidecar hardware; the refusal now names the
   display, so a different Sidecar shape can be diagnosed from the next report.
-- Open: #71's idle-display retention and doctor's swap-in preview; #70's user-display shift.
+- See the December 17 follow-up for #71's retention and preview changes and #70's rollback.
 - Prepared 1.0.11 by owner direction with #72 and a qualification exception for the full live
   suite, the computer-use matrix, signed-artifact behavior qualification and Sidecar/long-uptime
   hardware runs. See the [preparation record](docs/validation/2026-11-30-release-1.0.11.md).

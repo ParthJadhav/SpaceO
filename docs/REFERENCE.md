@@ -44,10 +44,14 @@ the auto-started daemon reads it:
 The MCP server starts the shared daemon on demand, so every agent on the machine pools the same
 agent displays instead of each spinning up its own.
 
-`spaceo doctor` and `spaceo pool` report current display and session usage. SpaceO accepts any
-positive, technically representable display geometry and packing density; allocation failures
-from CoreGraphics or WindowServer are returned to the caller.
-The daemon retains one idle display for reuse after a task ends. `spaceo pool trim --operator`
+`spaceo pool --json` reports session usage, framebuffer budgets and creation limits.
+`spaceo doctor` checks the active display graph and shows the daemon's last swap deltas in
+pages. `spaceo doctor --sample-health --json` also measures an independent interval, typically
+five seconds, with a 15-second deadline. Check `hostHealthPreview`, `daemon.hostHealth`,
+`displayAdmissionFailure` and `displays.inventoryAvailable`. A failed preview blocks this
+diagnostic result without changing the journal. A passing preview cannot clear a daemon latch.
+The most recently emptied display is eligible for retirement after five minutes, others after
+15 seconds. Reuse resets the clock. `spaceo pool trim --operator`
 or MCP `spaceo_pool_trim` with `operator: true` retires idle displays only; active sessions keep
 their reservations. Host-health refusal retains display owners and blocks further display work.
 See [display safety](DISPLAY_SAFETY.md) for the persistent limits and recovery requirements.
@@ -133,11 +137,25 @@ MCP connections retain and supply their own leases automatically.
 
 The lease also fences what other clients of the same daemon can see and break: session-scoped
 reads (`windows`, `ax`, `screenshot`, `verify`) need the session's lease, `session.list` redacts
-other controllers' app/window detail, and `session.destroy --all`, `daemon.stop`, `pool set`
+other controllers' app/window detail, annotations, handoff and last action. It only refreshes
+windows for the supplied lease or owner, or every session with operator scope.
+`session.destroy --all`, `daemon.stop`, `pool set`
 and `pool remove` need the explicit `--operator` flag when they would cross controller boundaries.
 `pool trim` always requires that flag, including when every display is idle.
 This is coordination between cooperating agents, not a security boundary — everything on the
 socket shares one uid.
+
+A queued socket mutation, claim, create or destroy can return `command_queue_expired` if
+the peer disconnected or admission exceeded 25 seconds (two seconds for a heartbeat).
+The deadline includes the wait for a socket handler. Once a batch begins, each step checks
+the connection again and retains its own deadline. A disconnect detected after attachment
+but before session setup returns the tile to the pool. An operation already underway can
+finish after a caller disconnects. Check the session and observe the target before retrying.
+
+During display allocation, idle retirement, pool trim or individual display removal, a
+plain heartbeat can renew a lease with a reduced reply. The warning indicates omitted live
+geometry and windows. Use a new observation for targeting. Requests that require fresh
+isolation or geometry evidence still wait for normal admission.
 
 An expired or disappeared controller leaves an abandoned session. After a short grace interval,
 SpaceO can reclaim its resources; “reclaimable” means safe to clean up, not safe for another
@@ -472,9 +490,10 @@ Known boundaries:
 - **Display-stack safeguards.** Creation is fail-closed: a new display is published only
   after it is active, non-overlapping, owns a managed Space separate from the user's active Space,
   and the online/active/main/bounds/mirroring/rotation/mode/refresh state of every physical display
-  is unchanged. Unsafe attachments are invalidated and refused. Empty displays remain available
-  for a 15-second churn debounce, then all are retired; detach waits for both the virtual display
-  to disappear and the physical configuration to return to its baseline. The strict computer-use
+  is unchanged. Unsafe attachments are refused. Unverified cleanup retains the display owner.
+  The newest empty display becomes eligible for removal after five minutes and others after
+  15 seconds. Detach waits for the virtual display to disappear and for the physical
+  configuration to return to its baseline. The strict computer-use
   matrix also checks that every app window is contained, the pool reaches zero displays, and the
   user's online/active/mirrored topology matches before and after the run.
 - **Private API risk.** `dlsym` detects a missing name, not a changed calling convention or

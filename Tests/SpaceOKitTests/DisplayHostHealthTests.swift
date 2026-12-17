@@ -223,6 +223,127 @@ final class DisplayHostHealthTests: XCTestCase {
         XCTAssertEqual(monitor.report.state, .ready)
     }
 
+    func testQuietOwnerlessMonitorSleepsAndRequiresFreshEvidenceOnReuse() throws {
+        let clock = Clock()
+        let health = DisplayHostHealth(testingOverride: false, sample: {
+            XCTFail("a cancelled timer must not launch a new sampler")
+            throw DisplayHostHealthSample.Unknown()
+        }, now: { clock.value }, graphIsIdle: { true })
+        for time in stride(from: 100.0, through: 135.0, by: 5) { feed(health, clock, sample(time)) }
+        XCTAssertTrue(health.isSettledForReconfiguration)
+        feed(health, clock, sample(140))
+        XCTAssertEqual(health.report.reasons, ["not_sampled"])
+        XCTAssertFalse(health.isSettledForReconfiguration)
+        clock.value = 1000
+        health.tick(scheduled: true)
+        XCTAssertEqual(health.report.state, .unknown)
+        feed(health, clock, sample(1000))
+        feed(health, clock, sample(1005))
+        XCTAssertFalse(health.isSettledForReconfiguration)
+        feed(health, clock, sample(1010))
+        try health.requireStillSettledForReconfiguration()
+    }
+
+    func testIdleSwapRefusesWithoutLatchingAndNeedsTwoFreshIntervals() throws {
+        let clock = Clock()
+        let health = DisplayHostHealth(testingOverride: false, now: { clock.value },
+            graphIsIdle: { true }, onFailure: { _ in XCTFail("idle paging latched") })
+        feed(health, clock, sample())
+        feed(health, clock, sample(105, swapouts: 101))
+        XCTAssertEqual(health.report.state, .blocked)
+        XCTAssertEqual(health.report.temporaryRefusal, true)
+        XCTAssertThrowsError(try health.requireStillSettledForReconfiguration()) {
+            XCTAssertTrue($0 is DisplayHostHealth.ReconfigurationSettlingRefusal)
+            XCTAssertTrue(String(describing: $0).contains("0/1"))
+        }
+        feed(health, clock, sample(110, swap: 2050, swapouts: 101))
+        XCTAssertEqual(health.report.temporaryRefusal, true)
+        feed(health, clock, sample(115, swap: 2050, swapouts: 101))
+        XCTAssertFalse(health.isSettledForReconfiguration)
+        feed(health, clock, sample(120, swap: 2050, swapouts: 101))
+        try health.requireStillSettledForReconfiguration()
+        XCTAssertNil(health.report.temporaryRefusal)
+    }
+
+    func testIdleWarningRefusesUntilTwoWholeNormalIntervals() throws {
+        let clock = Clock()
+        let health = DisplayHostHealth(testingOverride: false, now: { clock.value },
+            graphIsIdle: { true }, onFailure: { _ in XCTFail("idle warning latched") })
+        for observation in [sample(100, pressure: 2), sample(105, pressure: 2, swapouts: 101),
+                            sample(110, swapouts: 101)] {
+            feed(health, clock, observation)
+            XCTAssertEqual(health.report.state, .blocked)
+            XCTAssertTrue(health.report.reasons.contains("memory_pressure"))
+            XCTAssertEqual(health.report.temporaryRefusal, true)
+            XCTAssertThrowsError(try health.requireStillSettledForReconfiguration())
+        }
+        feed(health, clock, sample(115, swapouts: 101))
+        XCTAssertFalse(health.isSettledForReconfiguration)
+        feed(health, clock, sample(120, swapouts: 101))
+        try health.requireStillSettledForReconfiguration()
+    }
+
+    func testProlongedIdleWarningParksSamplerWithoutAuthorizingCreation() {
+        let clock = Clock()
+        let health = DisplayHostHealth(testingOverride: false, now: { clock.value },
+            graphIsIdle: { true }, onFailure: { _ in XCTFail("idle pressure latched") })
+        for time in stride(from: 100.0, through: 130.0, by: 5) {
+            feed(health, clock, sample(time, pressure: 2))
+            XCTAssertThrowsError(try health.requireStillSettledForReconfiguration())
+        }
+        XCTAssertEqual(health.report.reasons, ["not_sampled"])
+        XCTAssertFalse(health.isSettledForReconfiguration)
+    }
+
+    func testIdleWakeDiscardsEvidenceAndRequiresTwoWholeIntervals() throws {
+        let clock = Clock()
+        let health = DisplayHostHealth(testingOverride: false, now: { clock.value },
+            graphIsIdle: { true }, onFailure: { _ in XCTFail("idle observation latched") })
+        for time in [100.0, 105, 110] { feed(health, clock, sample(time)) }
+        XCTAssertTrue(health.isSettledForReconfiguration)
+        clock.value = 121
+        XCTAssertEqual(health.report.state, .unknown)
+        XCTAssertEqual(health.report.temporaryRefusal, true)
+        XCTAssertThrowsError(try health.requireStillSettledForReconfiguration())
+        feed(health, clock, sample(121))
+        feed(health, clock, sample(126))
+        XCTAssertFalse(health.isSettledForReconfiguration)
+        feed(health, clock, sample(131))
+        try health.requireStillSettledForReconfiguration()
+    }
+
+    func testIdleSwapCannotMaskCriticalPressureOrColorSyncOverload() {
+        for next in [sample(110, pressure: 4, swapouts: 102), sample(110, cpu: 13, swapouts: 102),
+                     sample(110, cpu: 13, pressure: 2, swapouts: 102)] {
+            let clock = Clock()
+            let health = DisplayHostHealth(testingOverride: false, now: { clock.value }, graphIsIdle: { true })
+            feed(health, clock, sample())
+            feed(health, clock, sample(105, swapouts: 101))
+            feed(health, clock, next)
+            XCTAssertEqual(health.report.state, .blocked)
+            XCTAssertNil(health.report.temporaryRefusal)
+            feed(health, clock, sample(120, swapouts: 102))
+            XCTAssertEqual(health.report.state, .blocked)
+        }
+    }
+
+    func testSwapDeferralRequiresKnownIdleOwnershipAndNoPendingWork() {
+        let ready = DisplaySafetyStatus(state: .ready)
+        XCTAssertTrue(Stage.graphIsIdle(status: ready, hasOwners: false, hasDeferred: false))
+        for status in [nil, .init(state: .blocked), DisplaySafetyStatus(state: .unknown)] {
+            XCTAssertFalse(Stage.graphIsIdle(status: status, hasOwners: false, hasDeferred: false))
+        }
+        XCTAssertFalse(Stage.graphIsIdle(status: ready, hasOwners: true, hasDeferred: false))
+        XCTAssertFalse(Stage.graphIsIdle(status: ready, hasOwners: false, hasDeferred: true))
+        let clock = Clock()
+        let health = DisplayHostHealth(testingOverride: false, now: { clock.value })
+        feed(health, clock, sample())
+        feed(health, clock, sample(105, swapouts: 101))
+        feed(health, clock, sample(110, swapouts: 101))
+        XCTAssertEqual(health.report.state, .blocked)
+        XCTAssertNil(health.report.temporaryRefusal)
+    }
+
     func testUnknownCountersNeverBecomeHealthy() {
         for after in [sample(103), sample(111), sample(105, cpu: 9), sample(105, cpu: .nan),
                       sample(105, swap: 49), sample(105, pid: 2), sample(105, start: "restarted"),
@@ -265,7 +386,7 @@ final class DisplayHostHealthTests: XCTestCase {
             release.wait()
             exited.fulfill()
             return first
-        }, now: { clock.value })
+        }, now: { clock.value }, graphIsIdle: { true })
         monitor.tick()
         wait(for: [entered], timeout: 1)
         clock.value = 104

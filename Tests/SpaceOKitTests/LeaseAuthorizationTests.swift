@@ -211,8 +211,17 @@ final class LeaseAuthorizationTests: XCTestCase {
         let leaseA = UUID()
         try await createSession(
             manager, name: "mine", ownerID: "client-a", leaseID: leaseA)
-        try await createSession(
-            manager, name: "theirs", ownerID: "client-b", leaseID: UUID())
+        var create = TestController.createRequest(session: "theirs", ownerID: "client-b", leaseID: UUID())
+        create.title = "Private task"
+        let created = await manager.handle(create)
+        XCTAssertTrue(created.ok)
+        var pause = Request(cmd: "session.control")
+        pause.session = "theirs"
+        pause.controllerLeaseID = created.controllerLeaseID
+        pause.reason = "private target"
+        pause.paused = true
+        let paused = await manager.handle(pause)
+        XCTAssertTrue(paused.ok)
 
         var list = Request(cmd: "session.list")
         list.controllerLeaseID = leaseA
@@ -224,6 +233,9 @@ final class LeaseAuthorizationTests: XCTestCase {
         XCTAssertEqual(theirs?.redacted, true)
         XCTAssertEqual(theirs?.apps.isEmpty, true)
         XCTAssertEqual(theirs?.windows.isEmpty, true)
+        XCTAssertEqual(theirs?.inputPaused, true)
+        XCTAssertNil(theirs?.title)
+        XCTAssertNil(theirs?.agentPauseReason)
 
         // Matching owner identity covers sessions the wire's single lease cannot.
         var byOwner = Request(cmd: "session.list")
@@ -231,6 +243,8 @@ final class LeaseAuthorizationTests: XCTestCase {
         let ownerResponse = await manager.handle(byOwner)
         let theirsByOwner = ownerResponse.sessions?.first(where: { $0.id == "theirs" })
         XCTAssertNil(theirsByOwner?.redacted)
+        XCTAssertEqual(theirsByOwner?.title, "Private task")
+        XCTAssertEqual(theirsByOwner?.agentPauseReason, "private target")
 
         var operatorList = Request(cmd: "session.list")
         operatorList.operatorScope = true

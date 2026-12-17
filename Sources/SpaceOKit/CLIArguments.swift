@@ -20,7 +20,7 @@ public enum CLISpec {
         "require-window", "strict", "interactive",
         "new-tab", "mute-audio", "new-instance", "replace", "submit", "annotate", "dry-run",
         "follow", "fix", "yes", "print", "now", "continue-on-failure", "press",
-        "export", "probe-client-versions", "apply",
+        "export", "sample-health", "probe-client-versions", "apply",
     ]
 
     /// Flags that always take a value, either as `--flag value` or `--flag=value`.
@@ -58,7 +58,7 @@ public enum CLISpec {
         "safety": ["json", "operator", "apply"],
         "safety.clear-host-health": ["json", "operator"],
         "safety.clean-display-identities": ["json", "operator", "apply"],
-        "doctor": ["socket", "json", "interactive", "fix", "yes", "probe-client-versions"],
+        "doctor": ["socket", "json", "interactive", "fix", "yes", "sample-health", "probe-client-versions"],
         "setup": ["socket", "json", "no-prompt", "no-self-test", "client", "yes", "print"],
         "skill": ["json"],
         "logging.status": ["json"],

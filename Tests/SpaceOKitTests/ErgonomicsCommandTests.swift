@@ -244,6 +244,31 @@ final class ErgonomicsCommandTests: XCTestCase {
         XCTAssertEqual(result.steps?[1].executed, false)
     }
 
+    func testDisconnectedBatchDoesNotStartLaterStepsEvenWithContinueEnabled() async throws {
+        let sleeping = expectation(description: "batch suspended")
+        let clock = WaitClock(hold: sleeping)
+        let manager = try makeManager(displayID: 96_055, waitRuntime: clock.runtime)
+        await create(manager, name: "batch")
+        var pair = [Int32](repeating: -1, count: 2)
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { return XCTFail("socketpair") }
+        defer { close(pair[0]) }
+        let admission = Transport.CommandAdmission(pair[0], timeout: 5)
+        var request = TestController.request("steps.run", session: "batch")
+        request.steps = [pauseStep(1000), pauseStep(1), pauseStep(1)]
+        request.stopOnFailure = false
+        let batch = Task {
+            await Transport.CommandAdmission.$current.withValue(admission) { await manager.handle(request) }
+        }
+        await fulfillment(of: [sleeping], timeout: 2)
+        close(pair[1])
+        clock.resume()
+        let result = await batch.value
+        XCTAssertEqual(result.steps?.map(\.executed), [true, false, false])
+        XCTAssertEqual(result.steps?[0].completion, "met")
+        XCTAssertEqual(result.steps?[1].errorCode, "command_queue_expired")
+        XCTAssertEqual(result.steps?[2].errorCode, "not_executed")
+    }
+
     func testBatchWaitCannotContinueInAReplacementSession() async throws {
         let sleeping = expectation(description: "wait suspended")
         let clock = WaitClock(hold: sleeping)

@@ -67,12 +67,16 @@ public actor SessionManager {
     let operationGate: SessionOperationGate
     let waitRuntime: WaitRuntime
     var isShuttingDown = false
+    // A display worker holds the command gate and can hold the pool lock for seconds.
+    // Only metadata-only heartbeats may bypass that gate. Detached teardown completions
+    // wait here before touching the pool, so they cannot park the actor on its lock.
+    private var displayWorkWaiters: [CheckedContinuation<Void, Never>]?
     private var idleDisplayRetirement: Task<Void, Never>?
     /// Keep one reusable idle framebuffer; retire excess idle displays after a short grace.
     /// Explicit operator cleanup still retires every empty display.
-    private let retainedIdleDisplayCount: Int
+    private let idlePolicy: DisplayPool.IdlePolicy
     let hostHealthCheck: @Sendable () throws -> Void
-    private let idleDisplayGraceNanoseconds: UInt64
+    private static let defaultIdleRetentionNanoseconds: UInt64 = 300_000_000_000
     private static let defaultIdleDisplayGraceNanoseconds: UInt64 = 15_000_000_000
     private var displayLifecycleFailures: Set<CGDirectDisplayID> = []
     /// The live display inventory recorded failures are pruned against. Injectable so teardown
@@ -129,9 +133,9 @@ public actor SessionManager {
         self.livePersistence = nil
         self.recoveryCoordinator = nil
         self.onlineDisplayIDs = { Stage.onlineDisplayIDs() }
-        self.retainedIdleDisplayCount = 1
+        self.idlePolicy = .init(grace: Self.defaultIdleDisplayGraceNanoseconds,
+                                retention: Self.defaultIdleRetentionNanoseconds)
         self.hostHealthCheck = { try Stage.checkActiveHostHealth() }
-        self.idleDisplayGraceNanoseconds = Self.defaultIdleDisplayGraceNanoseconds
         self.janitorEnabled = runJanitor
         guard runJanitor else { return }
         Task { [weak self] in await self?.startJanitor() }
@@ -172,9 +176,9 @@ public actor SessionManager {
         self.recoveryCoordinator = recoveryCoordinator
         self.counter = max(0, (ledger?.nextAutomaticSessionNumber ?? 1) - 1)
         self.onlineDisplayIDs = { Stage.onlineDisplayIDs() }
-        self.retainedIdleDisplayCount = 1
+        self.idlePolicy = .init(grace: Self.defaultIdleDisplayGraceNanoseconds,
+                                retention: Self.defaultIdleRetentionNanoseconds)
         self.hostHealthCheck = { try Stage.checkActiveHostHealth() }
-        self.idleDisplayGraceNanoseconds = Self.defaultIdleDisplayGraceNanoseconds
         self.janitorEnabled = runJanitor
         guard runJanitor else { return }
         Task { [weak self] in await self?.startJanitor() }
@@ -193,6 +197,7 @@ public actor SessionManager {
         },
         idleDisplayGraceNanoseconds: UInt64 = SessionManager.defaultIdleDisplayGraceNanoseconds,
         retainedIdleDisplayCount: Int = 1,
+        idleRetentionNanoseconds: UInt64 = SessionManager.defaultIdleRetentionNanoseconds,
         hostHealthCheck: @escaping @Sendable () throws -> Void = {},
         sessionLauncher: any SessionLaunching = LiveSessionLauncher(),
         recordingRootDirectory: URL? = nil,
@@ -219,8 +224,8 @@ public actor SessionManager {
         self.livePersistence = nil
         self.recoveryCoordinator = nil
         self.onlineDisplayIDs = onlineDisplayIDs
-        self.idleDisplayGraceNanoseconds = idleDisplayGraceNanoseconds
-        self.retainedIdleDisplayCount = max(0, min(retainedIdleDisplayCount, 1))
+        self.idlePolicy = .init(grace: idleDisplayGraceNanoseconds,
+                                retention: retainedIdleDisplayCount > 0 ? idleRetentionNanoseconds : 0)
         self.hostHealthCheck = hostHealthCheck
         self.janitorEnabled = runJanitor
         guard runJanitor else { return }
@@ -242,6 +247,7 @@ public actor SessionManager {
         },
         idleDisplayGraceNanoseconds: UInt64 = SessionManager.defaultIdleDisplayGraceNanoseconds,
         retainedIdleDisplayCount: Int = 1,
+        idleRetentionNanoseconds: UInt64 = SessionManager.defaultIdleRetentionNanoseconds,
         hostHealthCheck: @escaping @Sendable () throws -> Void = {},
         livePersistence: LiveSessionPersistence,
         recoveryCoordinator: SessionRecoveryCoordinator? = nil,
@@ -272,8 +278,8 @@ public actor SessionManager {
         self.recoveryCoordinator = recoveryCoordinator
         self.counter = max(0, (ledger?.nextAutomaticSessionNumber ?? 1) - 1)
         self.onlineDisplayIDs = onlineDisplayIDs
-        self.idleDisplayGraceNanoseconds = idleDisplayGraceNanoseconds
-        self.retainedIdleDisplayCount = max(0, min(retainedIdleDisplayCount, 1))
+        self.idlePolicy = .init(grace: idleDisplayGraceNanoseconds,
+                                retention: retainedIdleDisplayCount > 0 ? idleRetentionNanoseconds : 0)
         self.hostHealthCheck = hostHealthCheck
         self.janitorEnabled = runJanitor
         guard runJanitor else { return }
@@ -320,6 +326,8 @@ public actor SessionManager {
     /// A sticky health refusal cannot be repaired by another timed sweep. Keep the owner
     /// and passive diagnostics available, but stop the background retry loop.
     func admitJanitorPass() -> Bool {
+        // The scan will acquire the gate and recheck health before touching the pool.
+        if displayWorkWaiters != nil { return true }
         // Mirror the scan: without a display there is no health admission to refuse, and
         // detached-record recovery must keep running.
         guard pool.displayCount > 0 else { return true }
@@ -479,6 +487,24 @@ public actor SessionManager {
 
     // MARK: - Lifecycle
 
+    /// Called only under the operation gate. Never abandon an attachment or removal
+    /// on client cancellation. The actor commits the result before releasing that gate.
+    private func performDisplayWork<Value: Sendable>(
+        _ work: @escaping @Sendable (DisplayPool) throws -> Value
+    ) async throws -> Value {
+        displayWorkWaiters = []
+        defer {
+            let waiting = displayWorkWaiters ?? []
+            displayWorkWaiters = nil
+            for waiter in waiting { waiter.resume() }
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { [pool] in
+                continuation.resume(with: Result { try work(pool) })
+            }
+        }
+    }
+
     @discardableResult
     public func create(name: String?) async throws -> AgentSession {
         let commandLease = try await operationGate.enter()
@@ -486,7 +512,7 @@ public actor SessionManager {
         guard !isShuttingDown else {
             throw SpaceOError.daemonStopping
         }
-        return try createNow(
+        return try await createNow(
             name: name,
             controllerOwner: nil,
             controllerLeaseID: nil,
@@ -500,7 +526,7 @@ public actor SessionManager {
         controllerTTLSeconds: TimeInterval?,
         orphanGraceSeconds: TimeInterval? = nil,
         exclusive: CGSize?? = nil
-    ) throws -> AgentSession {
+    ) async throws -> AgentSession {
         try hostHealthCheck()
         let latestLedger = try livePersistence?.load()
         let durableSessionIDs = Set(latestLedger?.sessions.map(\.id) ?? [])
@@ -543,11 +569,20 @@ public actor SessionManager {
         let orphanGrace = try reclamationPolicy.orphanGrace(requested: orphanGraceSeconds)
         // The pool reuses a display that still has a free tile, and only builds a new one
         // when they are all full.
-        let slot: DisplayPool.Slot
-        if let exclusive {
-            slot = try pool.allocateExclusive(size: exclusive)
-        } else {
-            slot = try pool.allocate()
+        let slot = try await performDisplayWork { pool in
+            if let exclusive { return try pool.allocateExclusive(size: exclusive) }
+            return try pool.allocate()
+        }
+        // The display may have finished attaching long after the caller went away.
+        // Keep the verified screen reusable, without publishing an orphan or launching
+        // the app from a compound request whose controller never received a lease.
+        do {
+            try Task.checkCancellation()
+            try Transport.CommandAdmission.current?.requireConnected()
+        } catch {
+            _ = pool.release(slot, retainEmpty: true)
+            scheduleIdleDisplayRetirement()
+            throw error
         }
         let session: AgentSession
         do {
@@ -868,15 +903,21 @@ public actor SessionManager {
                 }
         }
 
-        let placement = DurableSessionPlacement(
-            displayID: session.stage.displayID,
-            x: Double(session.frame.origin.x),
-            y: Double(session.frame.origin.y),
-            width: Double(session.frame.width),
-            height: Double(session.frame.height),
-            tileIndex: session.slot.index,
-            tileCapacity: session.slot.capacity,
-            exclusiveDisplay: session.hasExclusiveDisplay)
+        // A heartbeat during graph work must neither query WindowServer nor replace
+        // an existing placement with unverified coordinates. Other writes take one
+        // coherent frame snapshot instead of measuring the same stage four times.
+        let placement: DurableSessionPlacement?
+        if displayWorkWaiters != nil {
+            placement = existing?.lastKnownPlacement
+        } else {
+            let frame = session.frame
+            placement = DurableSessionPlacement(
+                displayID: session.stage.displayID,
+                x: Double(frame.origin.x), y: Double(frame.origin.y),
+                width: Double(frame.width), height: Double(frame.height),
+                tileIndex: session.slot.index, tileCapacity: session.slot.capacity,
+                exclusiveDisplay: session.hasExclusiveDisplay)
+        }
         return DurableSessionRecord(
             id: session.id,
             revision: revision,
@@ -1089,8 +1130,6 @@ public actor SessionManager {
 
     func destroyAllNow(quitApps: Bool, reason: String = "operator") throws -> TeardownReport {
         if pool.displayCount > 0 { try hostHealthCheck() }
-        idleDisplayRetirement?.cancel()
-        idleDisplayRetirement = nil
         var report = TeardownReport()
         for id in sessions.keys.sorted() {
             guard sessions[id] != nil else { continue }
@@ -1100,6 +1139,10 @@ public actor SessionManager {
         // Sessions with surviving processes still own their slots. Only empty displays may be
         // retired; direct `DisplayPool.releaseAll()` deliberately has stronger force-release
         // semantics for callers that have already destroyed their own session objects.
+        // Each named teardown scheduled idle work. This explicit pass supersedes those
+        // timers, including when a removal is refused and must not be retried automatically.
+        idleDisplayRetirement?.cancel()
+        idleDisplayRetirement = nil
         let attachedDisplayIDs = pool.retireEmptyDisplays()
         report.stillAttachedDisplayIDs = Array(
             Set(report.stillAttachedDisplayIDs).union(attachedDisplayIDs)
@@ -1111,7 +1154,8 @@ public actor SessionManager {
 
     func scheduleIdleDisplayRetirement() {
         idleDisplayRetirement?.cancel()
-        let delay = idleDisplayGraceNanoseconds
+        idleDisplayRetirement = nil
+        guard let delay = pool.nextIdleRetirement(idlePolicy) else { return }
         idleDisplayRetirement = Task { [weak self] in
             do {
                 try await Task.sleep(nanoseconds: delay)
@@ -1123,11 +1167,17 @@ public actor SessionManager {
         }
     }
 
-    private func retireIdleDisplays() {
-        // A failed health check retains owners instead of triggering more graph changes.
-        guard (try? hostHealthCheck()) != nil else { return }
-        displayLifecycleFailures.formUnion(pool.retireEmptyDisplays(keeping: retainedIdleDisplayCount))
+    private func retireIdleDisplays() async {
+        guard let gate = try? await operationGate.enter() else { return }
+        defer { gate.finish() }
+        guard !Task.isCancelled else { return }
         idleDisplayRetirement = nil
+        guard pool.nextIdleRetirement(idlePolicy) != nil,
+              (try? hostHealthCheck()) != nil else { return }
+        let policy = idlePolicy
+        guard let failed = try? await performDisplayWork({ $0.retireExpiredDisplays(policy) }) else { return }
+        displayLifecycleFailures.formUnion(failed)
+        if failed.isEmpty { scheduleIdleDisplayRetirement() }
     }
 
     /// Recorded teardown failures, pruned against the live display inventory. A teardown that
@@ -1157,12 +1207,39 @@ public actor SessionManager {
     /// the ones after it on every listing.
     static let sessionListRefreshBudget: TimeInterval = 4
 
-    private func infosNow() throws -> [SessionInfo] {
+    private func infosNow(for requester: Request? = nil) throws -> [SessionInfo] {
+        // Public inventory does not need to enumerate, materialize or persist foreign windows.
+        // The gate keeps controller ownership stable throughout this synchronous listing.
+        let covered = requester.map { coveredSessionIDs(for: $0) }
+        var refreshCount = covered?.count ?? sessions.count
         var infos: [SessionInfo] = []
         let healthy = (try? hostHealthCheck()) != nil
+        // All tiles on a stage share one display observation within this response.
+        // Never carry it to a later list, an action, or the durable placement ledger.
+        var observations: [UUID: Stage.InventoryGeometry] = [:]
+        func geometry(_ stage: Stage) -> Stage.InventoryGeometry? {
+            guard healthy else { return nil }
+            if let observed = observations[stage.identity] { return observed }
+            let observed = stage.inventoryGeometry
+            observations[stage.identity] = observed
+            return observed
+        }
         let refreshDeadline = waitRuntime.now().addingTimeInterval(Self.sessionListRefreshBudget)
         let ordered = sessions.values.sorted(by: { $0.createdAt < $1.createdAt })
-        for (position, session) in ordered.enumerated() {
+        for session in ordered {
+            try Task.checkCancellation()
+            if covered?.contains(session.id) == false {
+                if var snapshot = destroyingSessionSnapshots[session.id] {
+                    snapshot.redactContent()
+                    infos.append(snapshot)
+                } else if !destroyingSessionIDs.contains(session.id) {
+                    var info = SessionInfo(session, geometry: geometry(session.stage), redactingContent: true)
+                    if !healthy { info.lifecycleReason = "host_health_blocked" }
+                    infos.append(info)
+                }
+                continue
+            }
+            defer { refreshCount -= 1 }
             if !healthy {
                 if let snapshot = destroyingSessionSnapshots[session.id] {
                     infos.append(snapshot)
@@ -1184,7 +1261,7 @@ public actor SessionManager {
                 // Once an incomplete worker has returned, its terminal lifecycle is stable and
                 // the retained ledger must stay visible so an operator can retry cleanup.
                 guard !destroyingSessionIDs.contains(session.id) else { continue }
-                let info = SessionInfo(session)
+                let info = SessionInfo(session, geometry: geometry(session.stage))
                 try persistSession(session, operationState: .cleanupPending)
                 infos.append(info)
                 continue
@@ -1193,10 +1270,8 @@ public actor SessionManager {
                 // One app's incomplete discovery must not fail every client's listing (#47).
                 // The failed refresh preserved the last-known ledger, and the row reports why
                 // it is not a fresh observation; commands still refuse on the throwing refresh.
-                // A skipped refresh never reaches discovery's own cancellation checks.
-                if Task.isCancelled { throw CancellationError() }
                 let remaining = refreshDeadline.timeIntervalSince(waitRuntime.now())
-                let share = remaining / Double(ordered.count - position)
+                let share = remaining / Double(refreshCount)
                 let refreshed = share >= 0.01
                 if refreshed {
                     do { _ = try session.refreshWindowsChecked(remaining: share) }
@@ -1204,7 +1279,7 @@ public actor SessionManager {
                     catch is CancellationError { throw CancellationError() }
                     catch { /* Reported on the row; the ledger kept its last-known windows. */ }
                 }
-                var info = SessionInfo(session, lastKnownWindows: !refreshed)
+                var info = SessionInfo(session, geometry: geometry(session.stage), lastKnownWindows: !refreshed)
                 if !refreshed, info.windowDiscoveryFailure == nil {
                     info.windowDiscoveryFailure = "not refreshed: this listing's shared discovery budget was exhausted"
                 }
@@ -1219,9 +1294,15 @@ public actor SessionManager {
             lifecycleLease.finish()
         }
         if let recoveryCoordinator {
-            infos.append(contentsOf: try recoveryCoordinator.detachedRecords().map {
-                SessionInfo($0)
-            })
+            for record in try recoveryCoordinator.detachedRecords() {
+                var info = SessionInfo(record)
+                if let requester,
+                   !(record.lease != nil && record.lease?.leaseID == requester.controllerLeaseID),
+                   !(record.owner != nil && record.owner?.id == requester.controllerOwner?.id) {
+                    info.redactContent()
+                }
+                infos.append(info)
+            }
         }
         return infos.sorted {
             if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
@@ -1233,12 +1314,57 @@ public actor SessionManager {
 
     public func handle(_ request: Request) async -> Response {
         let response = await handleNow(request)
-        noteOwnerActivity(for: request)
+        if response.errorCode != SpaceOError.commandQueueExpired.code { noteOwnerActivity(for: request) }
         return response
+    }
+
+    /// Bound queue residence, never cancel an already-started effect or its cleanup.
+    private func enterCommandGate() async throws -> SessionOperationGate.Lease {
+        guard let admission = Transport.CommandAdmission.current else { return try await operationGate.enter() }
+        do {
+            let lease = try await operationGate.enter(timeout: admission.remaining())
+            _ = try admission.remaining()
+            return lease
+        } catch is SessionOperationGate.TimedOut {
+            throw SpaceOError.commandQueueExpired
+        }
+    }
+
+    /// A second display often needs another 10–15 seconds of quiet after the first.
+    /// Leave the gate free during that interval. Another agent can renew a lease or free a
+    /// matching tile. Never carry a name, slot, budget decision or lease across the sleep.
+    private func enterCreationGate(_ request: Request) async throws -> SessionOperationGate.Lease {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while true {
+            let lease = try await enterCommandGate()
+            guard !isShuttingDown, !isDraining, request.controllerOwner != nil else { return lease }
+            do {
+                if let name = request.session, sessions[try Self.canonicalSessionID(name)] != nil { return lease }
+                try pool.checkAdditionalAttachment(preset: request.preset ?? "shared")
+                return lease
+            } catch let refusal as DisplayHostHealth.ReconfigurationSettlingRefusal {
+                lease.finish()
+                guard ContinuousClock.now < deadline else { throw refusal.underlyingError }
+                try await Task.sleep(until: min(deadline, ContinuousClock.now + .milliseconds(200)),
+                                     clock: .continuous)
+            } catch {
+                lease.finish()
+                throw error
+            }
+        }
     }
 
     private func handleNow(_ request: Request) async -> Response {
         do {
+            if displayWorkWaiters != nil, request.cmd == "session.heartbeat",
+               request.requiredIsolation == nil, request.strictIsolation != true,
+               request.snapshotID == nil, request.geometryToken == nil {
+                try Task.checkCancellation()
+                _ = try Transport.CommandAdmission.current?.remaining()
+                guard !isShuttingDown else { throw SpaceOError.daemonStopping }
+                try preflightEvidence(request)
+                return try renewController(request, includeLiveGeometry: false)
+            }
             if request.cmd == "session.destroy", request.full != true {
                 return try await executeResponsiveDestroy(request)
             }
@@ -1249,7 +1375,9 @@ public actor SessionManager {
                 // Probes and finalization enter the gate independently; sleeping never holds it.
                 return try await executeWait(request)
             }
-            let commandLease = try await operationGate.enter()
+            let commandLease: SessionOperationGate.Lease
+            if request.cmd == "session.create" { commandLease = try await enterCreationGate(request) }
+            else { commandLease = try await enterCommandGate() }
             defer { commandLease.finish() }
             if isShuttingDown, request.cmd != "daemon.stop" {
                 throw SpaceOError.daemonStopping
@@ -1466,7 +1594,7 @@ public actor SessionManager {
         requireReclaimable: Bool = false
     ) async throws -> Response {
         let started = Date()
-        let commandLease = try await operationGate.enter()
+        let commandLease = try await enterCommandGate()
         defer { commandLease.finish() }
         if isShuttingDown {
             commandLease.finish()
@@ -1529,6 +1657,9 @@ public actor SessionManager {
         let report = await Task.detached(priority: nil) {
             session.destroy(quitApps: quitApps)
         }.value
+        while displayWorkWaiters != nil {
+            await withCheckedContinuation { displayWorkWaiters?.append($0) }
+        }
         destroyingSessionIDs.remove(id)
         destroyingSessionSnapshots.removeValue(forKey: id)
 
@@ -1562,6 +1693,27 @@ public actor SessionManager {
         announceDestroyed(id, summary: summary)
         var response = Response.success("destroyed '\(id)'")
         response.destroySummary = summary
+        return response
+    }
+
+    private func renewController(_ request: Request, includeLiveGeometry: Bool) throws -> Response {
+        guard let leaseID = request.controllerLeaseID else {
+            throw SpaceOError.badRequest("session.heartbeat needs controllerLeaseID")
+        }
+        let session = try resolve(request.session, leaseID: leaseID)
+        guard !destroyingSessionIDs.contains(session.id), !session.teardownPending else {
+            throw SpaceOError.badRequest("cannot renew a session being destroyed")
+        }
+        _ = try resolveForMutation(session.id, leaseID: leaseID)
+        _ = try session.heartbeatController(leaseID: leaseID)
+        try persistSession(session, operationState: .ready)
+        var response = Response(ok: true)
+        response.session = SessionInfo(session, includeLiveGeometry: includeLiveGeometry)
+        response.controllerLeaseID = leaseID
+        response.message = "renewed controller lease for '\(session.id)'"
+        if !includeLiveGeometry {
+            response.warnings = ["Live geometry and windows omitted during display reconfiguration."]
+        }
         return response
     }
 
@@ -1646,7 +1798,7 @@ public actor SessionManager {
             let preset = request.preset ?? "shared"
             let presetSize = try DisplayPool.presetSize(preset)
             let recordingMode = try RecordingMode.parse(request.record)
-            let session = try createNow(
+            let session = try await createNow(
                 name: request.session,
                 controllerOwner: request.controllerOwner,
                 controllerLeaseID: request.controllerLeaseID,
@@ -1722,58 +1874,11 @@ public actor SessionManager {
 
         case "session.list":
             var response = Response(ok: true)
-            var infos = try infosNow()
-            // Inventory stays open — every client may see what exists and where it is — but
-            // another controller's *content* (its apps and window titles) is redacted unless
-            // the caller holds that session's lease or explicit operator scope.
-            if request.operatorScope != true {
-                // Covered by lease, or by declared owner identity — one wire request can
-                // carry only one lease, but a connection may hold several sessions under
-                // one owner. Spoofable like the operator flag, and equally deliberate.
-                let ownerID = request.controllerOwner?.id
-                var covered = Set<String>()
-                for (id, session) in sessions
-                where session.controllerLeaseCovers(request.controllerLeaseID)
-                    || (ownerID != nil
-                        && session.controllerSnapshot()?.owner.id == ownerID) {
-                    covered.insert(id)
-                }
-                if let recoveryCoordinator {
-                    for record in try recoveryCoordinator.detachedRecords()
-                    where (record.lease != nil
-                            && record.lease?.leaseID == request.controllerLeaseID)
-                        || (ownerID != nil && record.owner?.id == ownerID) {
-                        covered.insert(record.id)
-                    }
-                }
-                infos = infos.map { info in
-                    guard !covered.contains(info.id) else { return info }
-                    var redacted = info
-                    redacted.apps = []
-                    redacted.windows = []
-                    redacted.windowDiscoveryFailure = nil
-                    redacted.redacted = true
-                    return redacted
-                }
-            }
-            response.sessions = infos
+            response.sessions = try infosNow(for: request.operatorScope == true ? nil : request)
             return response
 
         case "session.heartbeat":
-            guard let leaseID = request.controllerLeaseID else {
-                throw SpaceOError.badRequest(
-                    "session.heartbeat needs controllerLeaseID")
-            }
-            let session = try resolveForMutation(
-                request.session,
-                leaseID: request.controllerLeaseID)
-            _ = try session.heartbeatController(leaseID: leaseID)
-            try persistSession(session, operationState: .ready)
-            var response = Response(ok: true)
-            response.session = SessionInfo(session)
-            response.controllerLeaseID = leaseID
-            response.message = "renewed controller lease for '\(session.id)'"
-            return response
+            return try renewController(request, includeLiveGeometry: true)
 
         case "session.claim":
             return try claimSession(request)
@@ -2184,7 +2289,7 @@ public actor SessionManager {
             guard request.operatorScope == true else {
                 throw SpaceOError.badRequest("pool.trim changes the shared display pool; pass --operator")
             }
-            let failed = pool.retireEmptyDisplays()
+            let failed = try await performDisplayWork { $0.retireEmptyDisplays() }
             displayLifecycleFailures.formUnion(failed)
             guard failed.isEmpty else {
                 throw SpaceOError.stageCreationFailed("idle display removal was not confirmed; retain the daemon and inspect display safety")
@@ -2243,7 +2348,7 @@ public actor SessionManager {
             guard report.isComplete else {
                 throw SpaceOError.teardownIncomplete(report)
             }
-            guard pool.retireDisplay(displayID) != false else {
+            guard try await performDisplayWork({ $0.retireDisplay(displayID) }) != false else {
                 displayLifecycleFailures.insert(displayID)
                 throw SpaceOError.badRequest(
                     "display \(displayID) did not detach; its sessions ended. Retry "

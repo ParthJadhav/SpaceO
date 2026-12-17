@@ -77,7 +77,23 @@ graph, how long a caller waits, and what happens when a change cannot be verifie
   still rejects such a display, and that identity's slot advances to a new generation in the same
   record, so it is not offered again; if that cannot be saved, the creation error says so.
   A display whose mode settings are refused is retained and rejected, not released implicitly.
-- The daemon keeps at most one idle display after a 15-second grace, reusing it for later tasks.
+- When macOS inserts the first SpaceO display into a user's layout (#70), SpaceO never
+  publishes a shifted desktop. A narrow cleanup path requires at least one previously
+  overlapping monitor to have moved right by exactly the virtual display width. Only that
+  translation of active, non-main, unmirrored monitors is eligible. Every other field must
+  match. The original mutation stays pending and the backing stays owned while SpaceO waits
+  up to 15 seconds for fresh settling evidence. It rechecks the shifted layout, virtual
+  display, Space and online IDs before one bounded removal attempt (12 seconds, at least
+  ten reserved for removal). Only an exact match to the original user configuration and
+  online inventory completes rollback. This preserves the identity and creation charge.
+  The session still fails. The daemon remembers the last restored layout by digest and
+  refuses that layout before another attachment. Change the arrangement in Displays before
+  retrying. The first attempt can visibly move a monitor. Unverified removal, changed evidence
+  or a missed deadline latches the circuit. SpaceO never sets a user display origin.
+- The newest idle display is eligible for retirement after five minutes. All other empty
+  displays have a 15-second grace from their own last release. Both rules use monotonic
+  time. Occupancy and age are rechecked under the allocation lock. Deadlines mark eligibility,
+  and health or removal failures can keep a display attached.
   Exact width and height must match an exclusive request. Idle displays still consume framebuffer
   memory and appear in macOS display settings. Explicit `spaceo pool trim --operator` (or MCP
   `spaceo_pool_trim` with `operator: true`) retires only idle displays under the allocation lock;
@@ -87,7 +103,18 @@ graph, how long a caller waits, and what happens when a change cannot be verifie
   at most 1,024 swap-in pages in the interval, and combined ColorSync CPU below 50%. Swap-ins
   alone read back pages swapped out earlier; a long-running Mac with old swap does this
   occasionally at normal pressure (#64, #71), so a small number is not refused. These are conservative admission thresholds, not macOS
-  diagnostic criteria. Earlier WindowServer diagnostic reports are not an input: by owner
+  diagnostic criteria. A verified idle graph requires a ready, acquired journal, no pending
+  work and no owned or deferred display. Only then can paging or warning-level pressure
+  (level 2) refuse temporarily. Expired idle observations are discarded and reported as
+  unknown with `hostHealth.temporaryRefusal`. Attachment needs two whole quiet intervals
+  with normal pressure at both endpoints. Critical pressure, a stuck sampler, unreadable
+  counters, clock reversal and ColorSync overload still latch, even while idle. The hard
+  failure policy also applies with an unresolved marker or a display owner.
+  Existing latches never clear automatically. After 30 seconds of settled or temporarily
+  refused samples with an idle graph and no reconfiguration waiters, the sampler stops. The next creation
+  requires fresh evidence. The independent `spaceo doctor --sample-health` preview never
+  acquires the lease and cannot authorize a mutation.
+  Earlier WindowServer diagnostic reports are not an input: by owner
   direction after the RA-057 fix, a past WindowServer crash or watchdog report no longer blocks
   display creation until the Mac restarts.
   On-demand ColorSync services contribute zero CPU only with verified launchd idle/never-started
@@ -229,7 +256,10 @@ system preferences are erased.
 The per-user journal is `~/Library/Application Support/SpaceO/display-safety.json`. A corrupt or
 non-private journal fails closed. There is intentionally no automatic reset, expiry of failures,
 or retry loop. Do not unlink it while any SpaceO owner is running or suspended: replacing a locked
-file would defeat cross-process exclusion.
+file would defeat cross-process exclusion. Writes check the locked file against the path
+and pad shorter JSON with spaces in a single bounded write. This closes the gap between
+writing and truncating. Short writes or failed syncs still refuse admission. A torn disk
+write can still require inspection.
 
 An idle `host health: host_health_unknown`, `host health: memory_pressure` or
 `host health: swap_activity` latch can be recovered after the underlying condition resolves.

@@ -58,6 +58,7 @@ final class DisplayPoolTests: XCTestCase {
         var advanceAfterFirst: TimeInterval = 0
         var refuseFirst = false
         var attempts: [CGDirectDisplayID] { lock.withLock { attempted } }
+        func advance(_ seconds: Double) { lock.withLock { value = value + seconds } }
         func now() -> DispatchTime { lock.withLock { value } }
         func retire(_ stage: Stage) -> Bool {
             let allowed = lock.withLock { () -> Bool in
@@ -83,6 +84,51 @@ final class DisplayPoolTests: XCTestCase {
 
     private let small = CGSize(width: 1_920, height: 1_080)
     private let large = CGSize(width: 2_560, height: 1_440)
+
+    func testIdleDeadlinesFollowEachDisplayAndRecheckReuse() throws {
+        let clock = RetirementPass()
+        let pool = retirementPool(clock)
+        defer { pool.releaseAll() }
+        let policy = DisplayPool.IdlePolicy(grace: 15_000_000_000, retention: 300_000_000_000)
+        let first = try pool.allocate()
+        let last = try pool.allocate()
+        XCTAssertTrue(pool.release(first, retainEmpty: true))
+        clock.advance(10)
+        XCTAssertTrue(pool.release(last, retainEmpty: true))
+        XCTAssertEqual(pool.nextIdleRetirement(policy), 5_000_000_000)
+        clock.advance(5)
+        XCTAssertEqual(pool.retireExpiredDisplays(policy), [])
+        XCTAssertEqual(pool.displayCount, 1)
+        XCTAssertEqual(pool.nextIdleRetirement(policy), 295_000_000_000)
+        clock.advance(295)
+        let reused = try pool.allocate()
+        XCTAssertTrue(last.stage === reused.stage)
+        XCTAssertEqual(pool.retireExpiredDisplays(policy), [])
+        XCTAssertNil(pool.nextIdleRetirement(policy))
+        XCTAssertTrue(reused.stage.isValid)
+        XCTAssertTrue(pool.release(reused, retainEmpty: true))
+        clock.advance(300)
+        XCTAssertEqual(pool.retireExpiredDisplays(policy), [])
+        XCTAssertEqual(pool.displayCount, 0)
+    }
+
+    func testStaleReleaseCannotFreeAnotherControllersReservation() throws {
+        for exclusive in [false, true] {
+            let fixture = Fixture()
+            let pool = fixture.pool
+            defer { pool.releaseAll() }
+            let first = try exclusive ? pool.allocateExclusive() : pool.allocate()
+            XCTAssertTrue(pool.release(first, retainEmpty: true))
+            let current = try exclusive ? pool.allocateExclusive() : pool.allocate()
+            XCTAssertTrue(first.stage === current.stage)
+            XCTAssertEqual(first.index, current.index)
+            XCTAssertTrue(pool.release(first))
+            XCTAssertEqual(pool.sessionCount, 1)
+            XCTAssertTrue(current.stage.isValid)
+            XCTAssertTrue(pool.release(current))
+            XCTAssertEqual(pool.displayCount, 0)
+        }
+    }
 
     func testRepeatedTasksAtNewSizeReuseMostRecentlyEmptiedDisplay() throws {
         let fixture = Fixture()

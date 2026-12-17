@@ -7,6 +7,46 @@ import Darwin
 /// session goes sideways. `nc -U /tmp/spaceo-501.sock` is a valid client.
 public enum Transport {
 
+    /// Local to the accepted connection. The wire request cannot supply or extend this
+    /// deadline. Child tasks can inherit the context, so invalidate it before closing the fd.
+    final class CommandAdmission: @unchecked Sendable {
+        @TaskLocal static var current: CommandAdmission?
+        private let lock = NSLock()
+        private var descriptor: Int32?
+        private let deadline: DispatchTime
+
+        init(_ fd: Int32, timeout: TimeInterval, receivedAt: DispatchTime = .now()) {
+            descriptor = fd
+            deadline = receivedAt + timeout
+        }
+
+        func finish() { lock.withLock { descriptor = nil } }
+
+        /// After admission the queue deadline no longer applies. A dropped connection
+        /// still prevents starting a new step of a compound command.
+        func requireConnected() throws {
+            try lock.withLock {
+                guard let descriptor else { throw SpaceOError.commandQueueExpired }
+                // No response bytes have been sent, so a client able to receive the
+                // result has a writable socket. Darwin can report no events for a peer
+                // that shut down both directions without closing its descriptor. Poll
+                // only for output so a client which merely finished writing stays valid.
+                var probe = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
+                guard poll(&probe, 1, 0) > 0, probe.revents & Int16(POLLOUT) != 0,
+                      probe.revents & Int16(POLLHUP | POLLERR | POLLNVAL) == 0 else {
+                    throw SpaceOError.commandQueueExpired
+                }
+            }
+        }
+
+        func remaining() throws -> TimeInterval {
+            try requireConnected()
+            let now = DispatchTime.now()
+            guard now < deadline else { throw SpaceOError.commandQueueExpired }
+            return Double(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1e9
+        }
+    }
+
     public enum TransportError: Error, CustomStringConvertible, LocalizedError {
         case socketFailed(String)
         case notRunning(String)
@@ -346,7 +386,9 @@ public enum Transport {
             let fd: Int32
             let request: Result<Request, Error>
             var timer: DispatchWorkItem?
-            init(fd: Int32, request: Result<Request, Error>) {
+            let receivedAt: DispatchTime
+            init(fd: Int32, request: Result<Request, Error>, receivedAt: DispatchTime = .now()) {
+                self.receivedAt = receivedAt
                 self.fd = fd
                 self.request = request
             }
@@ -481,6 +523,8 @@ public enum Transport {
         // MARK: Admission (ioQueue)
 
         private func admit(_ client: Int32, line: Data) {
+            // Charge decoding and the wait for a handler to the same admission budget.
+            let receivedAt = DispatchTime.now()
             let decoded: Result<Request, Error>
             do {
                 decoded = .success(try Wire.decoder.decode(Request.self, from: line))
@@ -497,7 +541,7 @@ public enum Transport {
             // briefly for a slot — handlers serialise behind the session actor anyway — and
             // shed with a prompt "busy" rather than a hang when none frees up.
             guard inFlightCount < Server.maximumInFlightConnections else {
-                let waiter = AdmissionWaiter(fd: client, request: decoded)
+                let waiter = AdmissionWaiter(fd: client, request: decoded, receivedAt: receivedAt)
                 waiting.append(waiter)
                 waiter.scheduleExpiry(on: ioQueue,
                     deadline: .now() + .nanoseconds(Int(Server.admissionWaitNanoseconds))) { [weak self] in
@@ -506,7 +550,7 @@ public enum Transport {
                 return
             }
             inFlightCount += 1
-            runOrdinary(client, request: decoded)
+            runOrdinary(client, request: decoded, receivedAt: receivedAt)
         }
 
         private func expire(_ waiter: AdmissionWaiter) {
@@ -523,19 +567,30 @@ public enum Transport {
                 let next = waiting.removeFirst()
                 next.timer?.cancel()
                 next.timer = nil
-                runOrdinary(next.fd, request: next.request)
+                runOrdinary(next.fd, request: next.request, receivedAt: next.receivedAt)
                 return
             }
             inFlightCount = max(0, inFlightCount - 1)
         }
 
-        private func runOrdinary(_ client: Int32, request: Result<Request, Error>) {
+        private func runOrdinary(_ client: Int32, request: Result<Request, Error>, receivedAt: DispatchTime) {
             let handler = self.handler
+            // Start before the async actor hop. A blocked actor must spend this budget too.
+            let admission: CommandAdmission?
+            if case .success(let command) = request,
+               DaemonCommand.ownerScopedMutations.contains(command.cmd)
+                || DaemonCommand.leaseIssuing.contains(command.cmd) || command.cmd == "session.destroy" {
+                admission = CommandAdmission(client, timeout: command.cmd == "session.heartbeat" ? 2 : 25,
+                                             receivedAt: receivedAt)
+            } else { admission = nil }
             Task { [weak self] in
                 let response: Response
                 switch request {
                 case .success(let request):
-                    response = await handler(request)
+                    response = await CommandAdmission.$current.withValue(admission) {
+                        await handler(request)
+                    }
+                    admission?.finish()
                 case .failure(let error):
                     response = .failure(TransportError.malformed("\(error)"))
                 }

@@ -10,6 +10,8 @@ public struct DisplaySafetyStatus: Codable, Sendable, Equatable {
     public var deferredRetirementDisplayIDs: [UInt32]? = nil
     /// Explicit diagnostic mode bypasses rolling creation admission, not mutation ownership.
     public var creationRateTestingOverride: Bool? = nil
+    /// Digest of the last layout on which this daemon verified a displacement rollback.
+    public var rejectedLayout: String? = nil
     public var allowsCreation: Bool { state == .ready && (deferredRetirementDisplayIDs ?? []).isEmpty }
 
     public init(state: State, reason: String? = nil) {
@@ -176,7 +178,9 @@ final class DisplayLifecycleLease: @unchecked Sendable {
                 throw refused("lifecycle journal is not a private bounded regular file")
             }
             guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
-                throw refused("another SpaceO process owns the display lifecycle")
+                let guidance = allowHostHealthRecovery
+                    ? ". Stop LaunchAgent supervision (KeepAlive), Viewer and MCP clients before recovery" : ""
+                throw refused("another SpaceO process owns the display lifecycle" + guidance)
             }
             var bytes = [UInt8](repeating: 0, count: 4096)
             let count = pread(fd, &bytes, bytes.count, 0)
@@ -475,6 +479,10 @@ final class DisplayLifecycleLease: @unchecked Sendable {
         }
     }
 
+    var hasPendingMutation: Bool {
+        lock.withLock { descriptor >= 0 && journal.pending && journal.failure == nil }
+    }
+
     func finish() throws {
         try lock.withLock {
             guard journal.failure == nil else { throw refused("display safety circuit is open") }
@@ -494,8 +502,11 @@ final class DisplayLifecycleLease: @unchecked Sendable {
     }
 
     private func requireHealthy() throws {
-        guard journal.failure == nil, !journal.pending,
-              journal.liveTestPending != true || ownsLiveTest else {
+        if let failure = journal.failure {
+            let detail = String(failure.prefix(512)).components(separatedBy: .controlCharacters).joined(separator: " ")
+            throw refused("display safety circuit is open: \(detail). Inspect docs/DISPLAY_SAFETY.md before recovery")
+        }
+        guard !journal.pending, journal.liveTestPending != true || ownsLiveTest else {
             throw refused("an earlier display mutation failed or never completed; "
                 + "inspect docs/DISPLAY_SAFETY.md before recovery")
         }
@@ -505,10 +516,24 @@ final class DisplayLifecycleLease: @unchecked Sendable {
         statusLock.withLock {
             observedStatus = .init(state: .blocked, reason: "display lifecycle state is being persisted")
         }
-        let data = try JSONEncoder().encode(journal)
+        // Keep the locked inode. A shorter JSON record used to leave a second, stale
+        // suffix if the process exited after pwrite but before ftruncate. Cover the old
+        // extent with legal JSON whitespace in the same bounded write. A short write or
+        // failed sync still blocks admission. This does not assume power-loss atomicity.
+        var data = try JSONEncoder().encode(journal)
+        var info = stat(), named = stat()
+        guard data.count <= 4096, fstat(descriptor, &info) == 0,
+              info.st_size >= 0, info.st_size <= 4096, info.st_nlink == 1,
+              lstat(path, &named) == 0, named.st_dev == info.st_dev, named.st_ino == info.st_ino else {
+            journal.failure = "lifecycle journal identity or size changed"
+            updateStatus()
+            throw refused("lifecycle journal identity or size changed")
+        }
+        if data.count < info.st_size {
+            data.append(Data(repeating: 0x20, count: Int(info.st_size) - data.count))
+        }
         let written = data.withUnsafeBytes { pwrite(descriptor, $0.baseAddress, $0.count, 0) }
-        guard written == data.count, ftruncate(descriptor, off_t(data.count)) == 0,
-              fsync(descriptor) == 0 else {
+        guard written == data.count, fsync(descriptor) == 0 else {
             journal.failure = "could not persist lifecycle state"
             updateStatus()
             throw refused("could not persist lifecycle state")
