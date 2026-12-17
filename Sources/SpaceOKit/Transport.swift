@@ -7,6 +7,37 @@ import Darwin
 /// session goes sideways. `nc -U /tmp/spaceo-501.sock` is a valid client.
 public enum Transport {
 
+    /// Local to the accepted connection. The wire request cannot supply or extend this
+    /// deadline. Child tasks can inherit the context, so invalidate it before closing the fd.
+    final class CommandAdmission: @unchecked Sendable {
+        @TaskLocal static var current: CommandAdmission?
+        private let lock = NSLock()
+        private var descriptor: Int32?
+        private let deadline: DispatchTime
+
+        init(_ fd: Int32, timeout: TimeInterval) {
+            descriptor = fd
+            deadline = .now() + timeout
+        }
+
+        func finish() { lock.withLock { descriptor = nil } }
+
+        func remaining() throws -> TimeInterval {
+            try lock.withLock {
+                let now = DispatchTime.now()
+                guard let descriptor, now < deadline else { throw SpaceOError.commandQueueExpired }
+                // A write-half-close is valid for line clients. Only reject an actual hangup
+                // or socket error, without consuming bytes or writing a probe to the client.
+                var probe = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
+                guard poll(&probe, 1, 0) >= 0,
+                      probe.revents & Int16(POLLHUP | POLLERR | POLLNVAL) == 0 else {
+                    throw SpaceOError.commandQueueExpired
+                }
+                return Double(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1e9
+            }
+        }
+    }
+
     public enum TransportError: Error, CustomStringConvertible, LocalizedError {
         case socketFailed(String)
         case notRunning(String)
@@ -531,11 +562,21 @@ public enum Transport {
 
         private func runOrdinary(_ client: Int32, request: Result<Request, Error>) {
             let handler = self.handler
+            // Start before the async actor hop. A blocked actor must spend this budget too.
+            let admission: CommandAdmission?
+            if case .success(let command) = request,
+               DaemonCommand.ownerScopedMutations.contains(command.cmd)
+                || DaemonCommand.leaseIssuing.contains(command.cmd) || command.cmd == "session.destroy" {
+                admission = CommandAdmission(client, timeout: command.cmd == "session.heartbeat" ? 2 : 25)
+            } else { admission = nil }
             Task { [weak self] in
                 let response: Response
                 switch request {
                 case .success(let request):
-                    response = await handler(request)
+                    response = await CommandAdmission.$current.withValue(admission) {
+                        await handler(request)
+                    }
+                    admission?.finish()
                 case .failure(let error):
                     response = .failure(TransportError.malformed("\(error)"))
                 }

@@ -81,6 +81,7 @@ public enum SpaceOError: Error, CustomStringConvertible, LocalizedError, Equatab
     case isolationUnverified(String)
     case isolationBreached(String)
     case daemonStopping
+    case commandQueueExpired
     case waitQueueTimeout(String)
     /// Batch admission/finalization exceeded its queue budget; receipts remain historical.
     case batchQueueTimeout(String)
@@ -177,6 +178,7 @@ public enum SpaceOError: Error, CustomStringConvertible, LocalizedError, Equatab
               Read the screen again and pick a Button, Link or CheckBox index, or click by coordinates.
               For a text field, typing after focusing it is usually what you want.
             """
+        case .commandQueueExpired: return "the client disconnected or the command queue deadline expired before execution"
         case .waitQueueTimeout(let phase): return "wait queue budget exhausted during \(phase); final session evidence is unavailable"
         case .batchQueueTimeout(let phase): return "batch queue budget exhausted during \(phase); final session evidence is unavailable"
         case .captureFailed(let why):        return "capture failed: \(why)"
@@ -195,6 +197,7 @@ public enum SpaceOError: Error, CustomStringConvertible, LocalizedError, Equatab
         case .staleGeometry: return "stale_geometry"
         case .isolationUnverified: return "isolation_requirements_unmet"
         case .isolationBreached: return "isolation_breached"
+        case .commandQueueExpired: return "command_queue_expired"
         case .waitQueueTimeout: return "wait_queue_timeout"
         case .batchQueueTimeout: return "batch_queue_timeout"
         case .daemonStopping: return "daemon_stopping"
@@ -223,7 +226,7 @@ public enum SpaceOError: Error, CustomStringConvertible, LocalizedError, Equatab
         case .staleGeometry: return "spaceo windows --help"
         case .windowNotReady, .windowNotFound: return "spaceo windows --timeout 10 --help"
         case .isolationUnverified, .isolationBreached: return "spaceo verify --help"
-        case .waitQueueTimeout, .batchQueueTimeout: return "spaceo session list --json"
+        case .commandQueueExpired, .waitQueueTimeout, .batchQueueTimeout: return "spaceo session list --json"
         case .daemonStopping: return "spaceo daemon wait --help"
         case .daemonDraining: return "retry session create after `spaceo daemon wait`"
         case .sessionPaused: return "spaceo session list --json (inputPaused, operatorHandoff)"
@@ -258,6 +261,8 @@ public enum SpaceOError: Error, CustomStringConvertible, LocalizedError, Equatab
             return RecoveryHint(tool: "spaceo_session_list", then: "wait until inputPaused is false, read operatorHandoff, then re-read the screen before acting")
         case .leaseRequired:
             return RecoveryHint(tool: "spaceo_session_create", then: "create the session on this connection so it holds the lease, then retry")
+        case .commandQueueExpired:
+            return RecoveryHint(tool: "spaceo_session_list", then: "check the session and re-observe the target before retrying")
         case .waitQueueTimeout:
             return RecoveryHint(tool: "spaceo_session_list", then: "inspect daemon/session responsiveness, then retry the wait; do not act on unconfirmed observation data")
         case .batchQueueTimeout:

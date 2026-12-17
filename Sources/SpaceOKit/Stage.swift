@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CryptoKit
 import SpaceOPrivate
 
 protocol StageDisplayBacking: AnyObject {
@@ -34,12 +35,12 @@ public final class Stage: @unchecked Sendable {
     /// Public CoreGraphics state that adding or removing a SpaceO display must not change for
     /// any of the user's existing monitors. Capture it around each lifecycle mutation instead
     /// of assuming WindowServer preserved topology, mirroring, scale, rotation, or refresh.
-    struct UserDisplayConfiguration: Equatable, Sendable {
-        struct Display: Equatable, Sendable {
+    struct UserDisplayConfiguration: Equatable, Sendable, Encodable {
+        struct Display: Equatable, Sendable, Encodable {
             let id: CGDirectDisplayID
             let active: Bool
             let main: Bool
-            let bounds: CGRect
+            var bounds: CGRect
             let pixelWidth: Int
             let pixelHeight: Int
             let rotation: Double
@@ -52,6 +53,29 @@ public final class Stage: @unchecked Sendable {
         }
 
         let displays: [Display]
+
+        var fingerprint: String? {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            guard let data = try? encoder.encode(self) else { return nil }
+            return Data(SHA256.hash(data: data)).base64EncodedString()
+        }
+
+        // #70: accept only the signature of an insertion. Every changed monitor moved
+        // right by the new framebuffer's width, with no other change to any display.
+        func displacedByInsertion(of frame: CGRect, from before: Self) -> Bool {
+            guard frame.width.isFinite, frame.width > 0, frame.height.isFinite, frame.height > 0,
+                  displays.count == before.displays.count else { return false }
+            var displaced = false
+            for (original, current) in zip(before.displays, displays) where original != current {
+                var shifted = original
+                shifted.bounds.origin.x += frame.width
+                guard original.active, !original.main, original.mirroredTo == 0,
+                      shifted == current else { return false }
+                if original.bounds.intersects(frame) { displaced = true }
+            }
+            return displaced
+        }
 
         func changes(from expected: UserDisplayConfiguration) -> [String] {
             let expectedByID = Dictionary(
@@ -111,6 +135,7 @@ public final class Stage: @unchecked Sendable {
     private final class OwnershipState: @unchecked Sendable {
         let lock = NSLock()
         var displayIDs: Set<CGDirectDisplayID> = []
+        var rejectedLayout: String?
     }
 
     /// Teardown owns the display reference after `Stage.deinit` begins. The wrapper makes that
@@ -150,7 +175,17 @@ public final class Stage: @unchecked Sendable {
     private static let identities = DisplayIdentityAllocator.shared
     private static let identityNotRetired =
         "; its display identity could not be retired in display-identities.json and may be offered again after a restart"
-    private static let hostHealth = DisplayHostHealth(onFailure: { reason in lifecycle.trip(reason) })
+    private static let hostHealth = DisplayHostHealth(graphIsIdle: {
+        // No journal I/O under the sampler lock. The pending marker blocks deferral before
+        // attach, and ownership overlaps that marker through publication and retirement.
+        graphIsIdle(status: lease.cachedStatus,
+                     hasOwners: ownership.lock.withLock { !ownership.displayIDs.isEmpty },
+                     hasDeferred: !lifecycle.deferredRetirementDisplayIDs.isEmpty)
+    }, onFailure: { reason in lifecycle.trip(reason) })
+
+    static func graphIsIdle(status: DisplaySafetyStatus?, hasOwners: Bool, hasDeferred: Bool) -> Bool {
+        status?.allowsCreation == true && !hasOwners && !hasDeferred
+    }
 
     /// Status reads never start sampling or touch the display server.
     public static func runtimeHostHealthReport() -> DisplayHostHealthReport { hostHealth.report }
@@ -179,7 +214,9 @@ public final class Stage: @unchecked Sendable {
     }
 
     private static func reportedSafety(_ status: DisplaySafetyStatus) -> DisplaySafetyStatus {
-        reportedSafety(status, coordinator: lifecycle, testingOverride: creationRateTestingOverride)
+        var result = reportedSafety(status, coordinator: lifecycle, testingOverride: creationRateTestingOverride)
+        result.rejectedLayout = ownership.lock.withLock { ownership.rejectedLayout }
+        return result
     }
 
     /// Diagnostic evidence records the creation-rate bypass whichever path produced a status:
@@ -281,6 +318,11 @@ public final class Stage: @unchecked Sendable {
         }
     }
 
+    private enum Publication {
+        case ready(SPOVirtualDisplay, [UInt64], CGRect, Double?)
+        case displaced(SPOVirtualDisplay, UserDisplayConfiguration, UserDisplayConfiguration, String)
+    }
+
     public init(name: String, width: UInt32 = 1920, height: UInt32 = 1080, hiDPI: Bool = true) throws {
         guard width > 0, height > 0 else {
             throw SpaceOError.badRequest("display width and height must be positive")
@@ -299,7 +341,7 @@ public final class Stage: @unchecked Sendable {
         try Self.lifecycle.perform(timeout: 2) { _ in try Self.lease.acquire() }
         do { try Self.hostHealth.requireSettledForReconfiguration(timeout: 15) }
         catch let refusal as DisplayHostHealth.ReconfigurationSettlingRefusal { throw refusal.underlyingError }
-        let published: (SPOVirtualDisplay, [UInt64], CGRect, Double?) = try Self.lifecycle.perform(timeout: 10) { operation in
+        let result: Publication = try Self.lifecycle.perform(timeout: 10) { operation in
             try Self.lifecycle.requireNoDeferredRetirements()
             try Self.lease.acquire()
             try operation.check()
@@ -314,6 +356,7 @@ public final class Stage: @unchecked Sendable {
             }
             if let failure = Self.admissionFailure(
                 configuration: userConfigurationBefore,
+                rejectedLayout: Self.ownership.lock.withLock { Self.ownership.rejectedLayout },
                 foreignDisplayIDs: online.filter { Self.isSpaceODisplay($0) }
                     .filter { id in !Self.ownership.lock.withLock { Self.ownership.displayIDs.contains(id) } }) {
                 throw SpaceOError.stageCreationFailed(failure)
@@ -382,11 +425,22 @@ public final class Stage: @unchecked Sendable {
                 usleep(200_000)
             } while ContinuousClock.now < deadline
             guard publicationFailure == nil else {
+                // The journal stays pending and the backing stays quarantined through
+                // the settling wait. Only the first attachment can take this path.
+                if !online.contains(where: Self.isSpaceODisplay),
+                   let key = userConfigurationBefore.fingerprint,
+                   let shifted = try? Self.checkedUserDisplayConfiguration(),
+                   shifted.displacedByInsertion(of: display.bounds, from: userConfigurationBefore),
+                   try Self.publicationFailure(for: display, preserving: shifted) == nil {
+                    try operation.check()
+                    Self.lifecycle.quarantineDeferred(display, displayID: display.displayID)
+                    completed = true
+                    return .displaced(display, userConfigurationBefore, shifted, key)
+                }
                 // macOS may have restored this identity into a saved state it cannot leave
                 // (mirrored, inactive, sharing a Space). Never offer that identity again.
                 let retired = Self.identities.rotate(identity)
-                // Attachment reset the settling fence. Immediate rollback cannot safely pass
-                // it; retain the owner and preserve the actual publication failure for recovery.
+                // Other publication faults retain the owner for recovery.
                 try Self.rejectPublication(display, reason: (publicationFailure ?? "unsafe display publication")
                                                + (retired ? "" : Self.identityNotRetired),
                                            coordinator: Self.lifecycle)
@@ -405,16 +459,27 @@ public final class Stage: @unchecked Sendable {
                 pixels > 0 && bounds.width > 0 ? Double(pixels) / Double(bounds.width) : nil
             }
             try operation.check()
-            try Self.lease.finish()
             Self.recordOwned(display.displayID)
+            try Self.lease.finish()
             completed = true
-            return (display, spaces, bounds, scale)
+            return .ready(display, spaces, bounds, scale)
         }
-        self.backing = published.0
-        self.retirementSpaces = published.1
-        cachedSpaces = published.1
-        cachedBounds = published.2
-        cachedScale = published.3
+        switch result {
+        case let .displaced(display, baseline, shifted, key):
+            try Self.rollbackInsertion(display, before: baseline, shifted: shifted,
+                coordinator: Self.lifecycle, lease: Self.lease, health: Self.hostHealth,
+                online: { try Self.checkedOnlineDisplayIDs() },
+                configuration: { try Self.checkedUserDisplayConfiguration() },
+                stillValid: { try Self.publicationFailure(for: display, preserving: shifted) == nil },
+                remember: { Self.ownership.lock.withLock { Self.ownership.rejectedLayout = key } })
+            throw SpaceOError.stageCreationFailed(Self.layoutRefusal)
+        case let .ready(display, spaces, bounds, scale):
+            self.backing = display
+            self.retirementSpaces = spaces
+            cachedSpaces = spaces
+            cachedBounds = bounds
+            cachedScale = scale
+        }
         self.onlineDisplayIDsProvider = { try Self.checkedOnlineDisplayIDs() }
         self.configurationProvider = { try Self.checkedUserDisplayConfiguration() }
         self.reconfigurationReadiness = { try Self.hostHealth.requireSettledForReconfiguration(timeout: $0) }
@@ -499,6 +564,10 @@ public final class Stage: @unchecked Sendable {
         try coordinator.check()
         guard isValid else { throw SpaceOError.stageCreationFailed("display is no longer valid") }
     }
+
+    /// Check only the shared monitor. The constructor repeats admission against the actual
+    /// graph and journal before doing any work, even after a successful readiness probe.
+    func checkAdditionalAttachment() throws { try reconfigurationCheck() }
 
     func requireHostHealth() throws {
         if usesLiveLease { try Self.checkActiveHostHealth() }
@@ -655,21 +724,82 @@ public final class Stage: @unchecked Sendable {
                 let remaining = retirementTimeRemaining(until: deadline, now: now())
                 guard remaining > 0, remaining >= removalReserve else { throw RetirementBudgetDeferral() }
             })
+        return try removeAndVerify(pending, restoring: before, timeout: timeout, deadline: deadline,
+            operation: operation, configuration: configuration, now: now, mutationLease: mutationLease,
+            liveLease: liveLease, coordinator: coordinator)
+    }
+
+    private static let layoutRefusal = "macOS shifted a user display on attachment. "
+        + "SpaceO removed the virtual display and verified the original layout. "
+        + "Change the arrangement in System Settings > Displays before retrying"
+
+    /// The original creation marker covers this single cleanup attempt too. Another begin
+    /// would either fail on that marker or leave an unsafe gap between the two mutations.
+    static func rollbackInsertion(
+        _ display: any StageDisplayBacking, before: UserDisplayConfiguration, shifted: UserDisplayConfiguration,
+        coordinator: DisplayLifecycleCoordinator, lease: DisplayLifecycleLease, health: DisplayHostHealth,
+        online: @escaping @Sendable () throws -> [CGDirectDisplayID],
+        configuration: @escaping @Sendable () throws -> UserDisplayConfiguration,
+        stillValid: @escaping @Sendable () throws -> Bool, remember: @escaping @Sendable () -> Void
+    ) throws {
+        let pending = PendingInvalidation(display: display, displayID: display.displayID, onlineDisplayIDs: online)
+        do {
+            try health.requireSettledForReconfiguration(timeout: 15)
+            try coordinator.perform(timeout: 12, retaining: display) { operation in
+                try health.requireStillSettledForReconfiguration()
+                guard lease.hasPendingMutation, pending.displayID != 0,
+                      pending.display.valid, pending.display.displayID == pending.displayID,
+                      coordinator.deferredRetirementDisplayIDs == [pending.displayID],
+                      shifted.displacedByInsertion(of: pending.display.bounds, from: before),
+                      try configuration() == shifted, try stillValid(),
+                      Set(try online()) == Set(before.displays.map(\.id) + [pending.displayID]),
+                      retirementTimeRemaining(until: operation.deadline, now: .now()) >= 10 else {
+                    throw SpaceOError.stageCreationFailed("display layout changed before rollback")
+                }
+                try health.requireStillSettledForReconfiguration()
+                try operation.check()
+                guard try removeAndVerify(pending, restoring: before, timeout: 12, deadline: operation.deadline,
+                    operation: operation, configuration: configuration, now: { .now() }, mutationLease: lease,
+                    liveLease: false, coordinator: coordinator, rollbackHealth: health) else {
+                    throw SpaceOError.stageCreationFailed("display rollback was not verified")
+                }
+                remember()
+            }
+        } catch {
+            coordinator.trip("user display shifted and safe removal could not be confirmed")
+            try coordinator.check()
+            throw error
+        }
+    }
+
+    private static func removeAndVerify(
+        _ pending: PendingInvalidation, restoring before: UserDisplayConfiguration?,
+        timeout: TimeInterval, deadline: DispatchTime, operation: DisplayLifecycleCoordinator.Operation,
+        configuration: () throws -> UserDisplayConfiguration?, now: () -> DispatchTime,
+        mutationLease: DisplayLifecycleLease?, liveLease: Bool, coordinator: DisplayLifecycleCoordinator,
+        rollbackHealth: DisplayHostHealth? = nil
+    ) throws -> Bool {
         pending.markMutationStarted()
         pending.display.invalidate()
+        rollbackHealth?.resetReconfigurationSettling()
         if liveLease { hostHealth.resetReconfigurationSettling() }
         repeat {
             try operation.check()
-            let retired = displayIsRetired(
-                pending.displayID, onlineDisplayIDs: try pending.onlineDisplayIDs())
-            if retired {
+            let online = try pending.onlineDisplayIDs()
+            if displayIsRetired(pending.displayID, onlineDisplayIDs: online) {
+                if rollbackHealth != nil, let before, Set(online) != Set(before.displays.map(\.id)) {
+                    throw SpaceOError.stageCreationFailed("online display inventory changed during rollback")
+                }
                 if let before, let after = try configuration() {
                     let changes = after.changes(from: before)
-                    if !changes.isEmpty {
+                    if !changes.isEmpty || (rollbackHealth != nil && after != before) {
                         if now() < deadline { usleep(200_000); continue }
                         coordinator.trip("user display configuration changed during retirement")
                         return false
                     }
+                }
+                if let rollbackHealth, rollbackHealth.report.state != .ready {
+                    throw SpaceOError.stageCreationFailed("health changed during rollback")
                 }
                 try operation.check()
                 try mutationLease?.finish()
@@ -753,7 +883,12 @@ public final class Stage: @unchecked Sendable {
     static func checkedUserDisplayConfiguration() throws -> UserDisplayConfiguration {
         let active = Set(try checkedDisplayIDs(active: true))
         let main = CGMainDisplayID()
-        let ids = try checkedOnlineDisplayIDs().filter { !isSpaceODisplay($0) }
+        return try userConfiguration(online: checkedOnlineDisplayIDs(), active: active, main: main)
+    }
+
+    private static func userConfiguration(online: [CGDirectDisplayID], active: Set<CGDirectDisplayID>,
+                                          main: CGDirectDisplayID) -> UserDisplayConfiguration {
+        let ids = online.filter { !isSpaceODisplay($0) }
         let displays = ids.sorted().map { id in
             let mode = CGDisplayCopyDisplayMode(id)
             return UserDisplayConfiguration.Display(
@@ -772,6 +907,35 @@ public final class Stage: @unchecked Sendable {
                 refreshRate: mode?.refreshRate ?? 0)
         }
         return UserDisplayConfiguration(displays: displays)
+    }
+
+    /// One bounded, read-only inventory for doctor. A timeout is unknown, never an empty
+    /// desktop. Only the daemon can verify which virtual displays it owns.
+    public struct DisplayInventory {
+        public let userOnline: [UInt32]
+        public let userActive: [UInt32]
+        public let mirrored: [UInt32]
+        public let spaceO: [UInt32]
+        public let admissionFailure: String?
+    }
+
+    private static let inventoryWorker = DisplayLifecycleCoordinator()
+
+    public static func inspectDisplayInventory(rejectedLayout: String? = nil) throws -> DisplayInventory {
+        try inventoryWorker.perform(timeout: 1, onlyWhenIdle: true, readOnly: true) { _ in
+            let online = try checkedOnlineDisplayIDs()
+            let active = Set(try checkedDisplayIDs(active: true))
+            guard active.isSubset(of: online) else {
+                throw SpaceOError.stageCreationFailed("display inventory changed during inspection")
+            }
+            let configuration = userConfiguration(online: online, active: active, main: CGMainDisplayID())
+            let users = configuration.displays.map(\.id)
+            return DisplayInventory(userOnline: users, userActive: users.filter { active.contains($0) },
+                                    mirrored: users.filter { CGDisplayIsInMirrorSet($0) != 0 },
+                                    spaceO: online.filter { !users.contains($0) },
+                                    admissionFailure: admissionFailure(configuration: configuration,
+                                        rejectedLayout: rejectedLayout, foreignDisplayIDs: []))
+        }
     }
 
     /// Pure publication checks live behind one helper so unsafe overlap and configuration-drift
@@ -837,7 +1001,8 @@ public final class Stage: @unchecked Sendable {
     /// may publish no CoreGraphics mode at all (a Sidecar iPad, #71), and the publication
     /// check still refuses if that missing mode or any other field changes.
     static func admissionFailure(
-        configuration: UserDisplayConfiguration, foreignDisplayIDs: [CGDirectDisplayID]
+        configuration: UserDisplayConfiguration, rejectedLayout: String? = nil,
+        foreignDisplayIDs: [CGDirectDisplayID]
     ) -> String? {
         let unreadable = "user display configuration has no qualified active display or is unreadable"
         let hasMode: (UserDisplayConfiguration.Display) -> Bool = { $0.modeWidth > 0 && $0.modeHeight > 0 }
@@ -850,6 +1015,7 @@ public final class Stage: @unchecked Sendable {
                 && (hasMode($0) || ($0.modeWidth == 0 && $0.modeHeight == 0
                                     && $0.modePixelWidth == 0 && $0.modePixelHeight == 0)))
         }) { return unreadable + " (display \(display.id))" }
+        if let rejectedLayout, configuration.fingerprint == rejectedLayout { return layoutRefusal }
         guard foreignDisplayIDs.isEmpty else {
             return "unowned SpaceO displays are still online; refusing another attachment"
         }

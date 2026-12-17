@@ -123,7 +123,7 @@ final class DoctorReportTests: XCTestCase {
 
             Disk
               SpaceO disk use     : 3 MB at /Users/me/Library/Application Support/SpaceO
-              resource policy     : no product limits; runtime geometry checks only
+              resource policy     : run `spaceo pool --json` for usage and effective limits
 
             Readiness: blocked
               - The daemon's permissions differ from this terminal's: it was started by Terminal (/System/Applications/Utilities/Terminal.app), and macOS grants follow the app that starts it.
@@ -201,6 +201,28 @@ final class DoctorReportTests: XCTestCase {
             XCTAssertTrue(blocker.sentence.hasSuffix("."), blocker.sentence)
             XCTAssertFalse(blocker.next.isEmpty)
         }
+    }
+
+    func testDisplayAdmissionAndPreviewBlockIndependentlyOfPermissionsAndJournal() {
+        var runtime = Self.runtime()
+        runtime.hostHealth = .init(state: .blocked, reasons: ["swap_activity"],
+            swapinsDelta: 12, swapoutsDelta: 1, temporaryRefusal: true)
+        var report = Self.report(daemon: .running(runtime))
+        report.displaySafety = .init(state: .ready)
+        XCTAssertTrue(report.hasDisplayBlocker)
+        XCTAssertTrue(report.render().contains("12/1 (limits 1024/0"))
+        XCTAssertTrue(report.render().contains("No repair is needed"))
+        report.daemon = .running(Self.runtime())
+        XCTAssertFalse(report.hasDisplayBlocker)
+        report.displayAdmissionFailure = "display 2 would shift"
+        XCTAssertTrue(report.hasDisplayBlocker)
+        XCTAssertEqual(report.blockers.first?.code, "display_topology")
+        report.displayAdmissionFailure = nil
+        report.hostHealthPreview = .init(state: .blocked, reasons: ["swap_activity"],
+                                         swapinsDelta: 1025, swapoutsDelta: 0)
+        XCTAssertTrue(report.hasDisplayBlocker)
+        XCTAssertEqual(report.blockers.first?.code, "host_health_preview")
+        XCTAssertEqual(report.effectiveDisplaySafety?.state, .ready)
     }
 
     func testReadyHostSaysReady() {

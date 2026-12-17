@@ -295,6 +295,46 @@ final class SessionLifecycleRaceTests: XCTestCase {
         XCTAssertEqual(gate.pendingCount, 0)
     }
 
+    func testDisconnectedOrExpiredQueuedCreationNeverAllocates() async throws {
+        for disconnected in [true, false] {
+            var pair = [Int32](repeating: -1, count: 2)
+            guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { return XCTFail("socketpair") }
+            defer {
+                close(pair[0])
+                if pair[1] >= 0 { close(pair[1]) }
+            }
+            let gate = SessionOperationGate(), holder = try await gate.enter()
+            let manager = SessionManager(pool: DisplayPool(stageFactory: { _, _, _, _ in
+                XCTFail("expired request reached allocation")
+                throw SpaceOError.stageCreationFailed("fixture")
+            }), runJanitor: false, operationGate: gate, sessionFactory: { AgentSession(id: $0, slot: $1) })
+            let admission = Transport.CommandAdmission(pair[0], timeout: disconnected ? 5 : 0.1)
+            XCTAssertEqual(shutdown(pair[1], SHUT_WR), 0)
+            XCTAssertGreaterThan(try admission.remaining(), 0, "a half-closed client can still read the reply")
+            let task = Task {
+                await Transport.CommandAdmission.$current.withValue(admission) {
+                    await manager.handle(TestController.createRequest())
+                }
+            }
+            if disconnected {
+                let deadline = ContinuousClock.now + .seconds(2)
+                while gate.pendingCount == 0 && ContinuousClock.now < deadline { await Task.yield() }
+                XCTAssertEqual(gate.pendingCount, 1)
+                close(pair[1])
+                pair[1] = -1
+                holder.finish()
+            }
+            let result = await task.value
+            holder.finish()
+            XCTAssertEqual(result.errorCode, "command_queue_expired")
+            XCTAssertEqual(gate.pendingCount, 0)
+            admission.finish()
+            XCTAssertThrowsError(try admission.remaining())
+            let ping = await manager.handle(Request(cmd: "ping"))
+            XCTAssertTrue(ping.ok)
+        }
+    }
+
     func testCancelledManagerCommandCannotMutateAfterGateHandoff() async throws {
         let gate = SessionOperationGate()
         let holder = try await gate.enter()

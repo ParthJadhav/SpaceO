@@ -82,6 +82,16 @@ public struct DoctorReport: Sendable {
     /// ColorSync state left by per-attachment display identities (RA-057); nil when unreadable.
     public var displayIdentityResidue: DisplayIdentityResidue? = nil
 
+    public var displayInventoryAvailable = true
+    public var displayAdmissionFailure: String?
+    public var hostHealthPreview: DisplayHostHealthReport?
+
+    public var hasDisplayBlocker: Bool {
+        effectiveDisplaySafety?.allowsCreation == false || displayAdmissionFailure != nil
+            || runtime?.hostHealth?.state == .blocked
+            || hostHealthPreview.map { $0.state != .ready } == true
+    }
+
     public var effectiveDisplaySafety: DisplaySafetyStatus? {
         if let local = displaySafety, !local.allowsCreation { return local }
         return runtime?.displaySafety ?? displaySafety
@@ -206,11 +216,21 @@ public struct DoctorReport: Sendable {
             lines.append(Self.row("display lifecycle", safety.state.rawValue
                 + (safety.reason.map { " — " + $0 } ?? "")))
         }
+        for (label, health) in [("daemon health", runtime?.hostHealth), ("health preview", hostHealthPreview)] {
+            guard let health else { continue }
+            let reasons = health.reasons.isEmpty ? "" : " — " + health.reasons.joined(separator: ", ")
+            let detail = health.reasons == ["not_sampled"] ? "run `spaceo doctor --sample-health`" : health.swapSummary
+            lines.append(Self.row(label, "\(health.state.rawValue)\(reasons), \(detail)"))
+        }
         lines.append(Self.row("shim built with ARC", builtWithARC ? "yes" : "NO — display teardown would leak"))
-        lines.append(Self.row("user displays", "online \(Self.ids(userOnlineDisplayIDs)); active \(Self.ids(userActiveDisplayIDs))"))
-        lines.append(Self.row("display mirroring", mirroredDisplayIDs.isEmpty ? "off"
-            : "on (display ids \(Self.ids(mirroredDisplayIDs)))"))
-        lines.append(Self.row("SpaceO display ids", Self.ids(spaceODisplayIDs)))
+        if displayInventoryAvailable {
+            lines.append(Self.row("user displays", "online \(Self.ids(userOnlineDisplayIDs)); active \(Self.ids(userActiveDisplayIDs))"))
+            lines.append(Self.row("display mirroring", mirroredDisplayIDs.isEmpty ? "off"
+                : "on (display ids \(Self.ids(mirroredDisplayIDs)))"))
+            lines.append(Self.row("SpaceO display ids", Self.ids(spaceODisplayIDs)))
+        } else {
+            lines.append(Self.row("display inventory", "unknown"))
+        }
         if let residue = displayIdentityResidue {
             lines.append(Self.row("display identities", residue.summary))
         }
@@ -283,7 +303,7 @@ public struct DoctorReport: Sendable {
             lines.append(Self.row("orphaned profiles", "\(orphanProfileDirectories.count) director"
                 + (orphanProfileDirectories.count == 1 ? "y" : "ies") + "; run `spaceo clean --operator`"))
         }
-        lines.append(Self.row("resource policy", "no product limits; runtime geometry checks only"))
+        lines.append(Self.row("resource policy", "run `spaceo pool --json` for usage and effective limits"))
         lines.append("")
 
         if let logging {
@@ -346,7 +366,7 @@ public struct DoctorReport: Sendable {
 
     /// Readiness blockers as sentences. The codes stay in the JSON; people read these.
     public var blockers: [Blocker] {
-        let safetyBlockers: [Blocker]
+        var safetyBlockers: [Blocker] = []
         if let safety = effectiveDisplaySafety, !safety.allowsCreation {
             safetyBlockers = [Blocker(
                 code: "display_safety_" + safety.state.rawValue,
@@ -354,7 +374,21 @@ public struct DoctorReport: Sendable {
                 next: (safety.reason.map { DisplayLifecycleLease.isRecoverableHostHealthFailure($0) } == true
                     ? "Stop all SpaceO owners (including Viewer and launchd) and inspect docs/DISPLAY_SAFETY.md, then run `spaceo safety clear-host-health --operator`. Recovery refuses unless no owner or SpaceO display remains and host observations pass."
                     : "Stop display work and inspect docs/DISPLAY_SAFETY.md; restarting does not reset the safety latch."))]
-        } else { safetyBlockers = [] }
+        } else if let health = runtime?.hostHealth, health.state == .blocked {
+            safetyBlockers.append(Blocker(code: "daemon_host_health",
+                sentence: "Daemon refused display work (\(health.reasons.joined(separator: ", "))).",
+                next: health.temporaryRefusal == true ? "Wait for two quiet intervals and retry. No repair is needed."
+                    : "Retain the display owner and inspect docs/DISPLAY_SAFETY.md."))
+        }
+        if let failure = displayAdmissionFailure {
+            safetyBlockers.append(Blocker(code: "display_topology", sentence: failure + ".",
+                next: "Check the active displays and rerun `spaceo doctor` before a new attachment."))
+        }
+        if let preview = hostHealthPreview, preview.state != .ready {
+            safetyBlockers.append(Blocker(code: "host_health_preview",
+                sentence: "The independent health sample did not pass (\(preview.reasons.joined(separator: ", "))).",
+                next: "Inspect host load and retry `spaceo doctor --sample-health`. This probe changes no latch."))
+        }
         if case .unresponsive(let seconds) = daemon {
             return safetyBlockers + [Blocker(
                 code: "daemon_unresponsive",

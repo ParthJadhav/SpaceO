@@ -382,7 +382,8 @@ public struct SessionInfo: Codable, Sendable {
 
     /// `lastKnownWindows` builds window rows from the retained ledger alone; it also applies
     /// whenever the session's latest refresh failed.
-    public init(_ session: AgentSession, includeLiveGeometry: Bool = true, lastKnownWindows: Bool = false) {
+    public init(_ session: AgentSession, includeLiveGeometry: Bool = true, lastKnownWindows: Bool = false,
+                redactingContent: Bool = false) {
         let bounds = includeLiveGeometry ? session.frame : .zero
         let controller = session.controllerSnapshot()
         self.id = session.id
@@ -402,9 +403,9 @@ public struct SessionInfo: Codable, Sendable {
         self.exclusiveDisplay = session.hasExclusiveDisplay
         self.spaces = includeLiveGeometry ? session.stage.spaces : []
         self.hasOwnSpace = includeLiveGeometry && session.stage.hasOwnSpace
-        self.apps = session.apps.map(AppInfo.init)
+        self.apps = redactingContent ? [] : session.apps.map(AppInfo.init)
         let unverified = lastKnownWindows || session.windowRefreshFailure != nil
-        self.windows = includeLiveGeometry
+        self.windows = includeLiveGeometry && !redactingContent
             ? session.windows.map {
                 unverified ? WindowInfo(lastKnown: $0, session: session) : WindowInfo($0, session: session)
             } : []
@@ -425,6 +426,11 @@ public struct SessionInfo: Codable, Sendable {
         self.recoveryBlockers = nil
         let input = session.agentInputSnapshot()
         self.inputPaused = input.paused
+        self.agentPauseReason = input.pauseReason
+        if redactingContent {
+            redactContent()
+            return
+        }
         self.lastAgentAction = input.lastAction
         self.lastAgentActionAt = input.lastActionAt
         self.lastAgentActionX = input.lastActionPoint.map { Double($0.x) }
@@ -432,7 +438,6 @@ public struct SessionInfo: Codable, Sendable {
         self.lastAgentActionWindowID = input.lastActionWindowID
         self.lastAgentActionOutcome = input.lastActionOutcome
         self.lastAgentActionTarget = input.lastActionTarget
-        self.agentPauseReason = input.pauseReason
         let annotation = session.annotationSnapshot()
         self.title = annotation.title
         self.colorTag = annotation.colorTag
@@ -444,6 +449,30 @@ public struct SessionInfo: Codable, Sendable {
            !session.apps.contains(where: { $0.identity.isAlive }) {
             self.lifecycleReason = "app_exited"
         }
+    }
+
+    /// Apply the same scope to live, detached and in-flight teardown rows.
+    mutating func redactContent() {
+        redacted = true
+        apps = []
+        windows = []
+        windowDiscoveryFailure = nil
+        exitedApps = nil
+        lastAgentAction = nil
+        lastAgentActionAt = nil
+        lastAgentActionX = nil
+        lastAgentActionY = nil
+        lastAgentActionWindowID = nil
+        lastAgentActionOutcome = nil
+        lastAgentActionTarget = nil
+        // Keep the daemon's fixed display-loss notice. A custom pause reason is private.
+        if lifecycleReason != "display_lost" || agentPauseReason != "display lost after wake/reconfiguration" {
+            agentPauseReason = nil
+        }
+        operatorHandoff = nil
+        title = nil
+        colorTag = nil
+        recording = nil
     }
 
     /// Observer-only representation of a session recovered from a prior daemon.

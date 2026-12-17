@@ -33,6 +33,12 @@ The load-bearing rule, stated once:
 
 ## 2. Module map
 
+The [multi-agent review](docs/validation/2026-12-17-multi-agent.md) traces the issue reports,
+the contention tests and the limits that still need hardware evidence. The daemon serializes
+commands that can affect shared host state. When a second attachment needs ColorSync to settle,
+the requesting command releases the gate between readiness checks. It rechecks capacity,
+ownership and shutdown before committing. Actual graph mutations still run serially.
+
 ```
   spaceo (CLI)                     SpaceO Viewer (VM-style console app)
       │                                │  streams a display via ScreenCaptureKit and forwards
@@ -91,8 +97,10 @@ agent's screenshot, which is a context leak between agents rather than a cosmeti
 `sessionsPerDisplay` applies to displays created afterwards; existing displays keep their layout,
 because re-tiling underneath a running agent would move its windows out from under it. When the
 caller does not pin a size, the CLI grows the display to match the requested density. The daemon
-keeps one empty display warm for its lifetime so rapid agent churn reuses a stable framebuffer;
-excess empty displays from a larger peak are retired after a grace period.
+keeps the most recently emptied display warm for five minutes. Excess displays have a 15-second
+grace measured from each display's final release. A reservation identifies a specific use of a
+tile. The pool compares that identity under the allocation lock before release, so delayed
+cleanup cannot remove a new occupant.
 Direct pool callers pass `retainEmpty: true` to keep an empty display available for reuse;
 the default `release(_:)` attempts immediate retirement when the last reservation is released.
 

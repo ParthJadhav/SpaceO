@@ -583,6 +583,7 @@ extension SessionManager {
         do { initialGate = try await operationGate.enter(timeout: max(0, deadline.timeIntervalSince(waitRuntime.now()))) }
         catch is SessionOperationGate.TimedOut { throw SpaceOError.batchQueueTimeout("initial admission; no steps executed") }
         defer { initialGate.finish() }
+        _ = try Transport.CommandAdmission.current?.remaining()
         if isShuttingDown { throw SpaceOError.daemonStopping }
         try preflightEvidence(request)
         // Bind the batch to one session generation, then reauthorise at every step boundary.

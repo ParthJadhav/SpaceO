@@ -24,6 +24,15 @@ Status definitions:
 
 ## Active milestone
 
+### December 17 multi-agent and display reliability review
+
+- In verification — [issue dispositions, architecture assessment and qualification matrix](docs/validation/2026-12-17-multi-agent.md).
+  The work covers stale tile releases, scoped listings, controller admission, second-display
+  settling, idle retention, paging diagnostics and verified removal after display insertion.
+- Still open — supervised multi-screen and pressure trials, #38's live evidence, Sidecar
+  hardware confirmation and the platform decision requested in #65. A verified rollback for
+  #70 still refuses the conflicting attachment. No automatic layout editing is supported.
+
 ### November 30 report-driven host-health and Sidecar fix (#64, #71)
 
 - Done by owner direction: swap-ins alone (at most 1,024 pages per sample, normal pressure, no

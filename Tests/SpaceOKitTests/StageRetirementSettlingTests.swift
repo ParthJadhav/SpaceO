@@ -212,6 +212,72 @@ final class StageRetirementSettlingTests: XCTestCase {
         XCTAssertNotNil(coordinator.failureReason)
     }
 
+    func testInsertionRollbackRequiresPendingMarkerQuietHealthAndExactRestoration() throws {
+        typealias Layout = Stage.UserDisplayConfiguration
+        func layout(_ x: CGFloat) -> Layout {
+            Layout(displays: [Layout.Display(id: 2, active: true, main: false,
+                bounds: CGRect(x: x, y: 0, width: 2048, height: 1152), pixelWidth: 2048, pixelHeight: 1152,
+                rotation: 0, mirroredTo: 0, modeWidth: 2048, modeHeight: 1152,
+                modePixelWidth: 2048, modePixelHeight: 1152, refreshRate: 60)])
+        }
+        enum Trial { case restored, invalidBeforeRemoval, inventoryChanged, unreadable, missingMarker, lostHealth }
+        let original = layout(0), displaced = layout(1280)
+        for trial in [Trial.restored, .invalidBeforeRemoval, .inventoryChanged, .unreadable, .missingMarker, .lostHealth] {
+            let fixture = try LeaseFixture()
+            let backing = Backing(), coordinator = DisplayLifecycleCoordinator()
+            let remembered = Counter(), clock = Clock()
+            let health = DisplayHostHealth(testingOverride: false,
+                sample: { throw DisplayHostHealthSample.Unknown() },
+                now: { Double(clock.now().uptimeNanoseconds) / 1e9 })
+            let services = Dictionary(uniqueKeysWithValues: DisplayHostHealthSampler.services.map {
+                ($0, DisplayHostHealthSample.Service.idle(launches: 0))
+            })
+            for _ in 0..<3 {
+                clock.advance(5)
+                health.accept(.init(uptime: Double(clock.now().uptimeNanoseconds) / 1e9,
+                                    pressure: 1, swapins: 0, swapouts: 0, services: services))
+            }
+            XCTAssertTrue(health.isSettledForReconfiguration)
+            if trial != .missingMarker { try fixture.lease.begin(creation: true) }
+            coordinator.quarantineDeferred(backing, displayID: backing.displayID)
+            func rollback() throws {
+                try Stage.rollbackInsertion(backing, before: original, shifted: displaced,
+                    coordinator: coordinator, lease: fixture.lease, health: health,
+                    online: {
+                        if backing.valid { return [2, backing.displayID] }
+                        return trial == .inventoryChanged ? [2, 99] : [2]
+                    },
+                    configuration: {
+                        if backing.valid { return displaced }
+                        XCTAssertEqual(try fixture.pending(), true)
+                        if trial == .unreadable { throw SpaceOError.badRequest("unreadable inventory") }
+                        return original
+                    },
+                    stillValid: {
+                        if trial == .lostHealth { clock.advance(11) }
+                        return trial != .invalidBeforeRemoval
+                    }, remember: { remembered.increment() })
+            }
+            if trial == .restored {
+                try rollback()
+                XCTAssertEqual(backing.calls, 1)
+                XCTAssertEqual(remembered.value, 1)
+                XCTAssertNil(coordinator.failureReason)
+                XCTAssertEqual(coordinator.deferredRetirementDisplayIDs, [])
+                XCTAssertEqual(try fixture.pending(), false)
+                XCTAssertEqual(try fixture.attemptCount(), 1)
+                XCTAssertFalse(health.isSettledForReconfiguration)
+            } else {
+                XCTAssertThrowsError(try rollback())
+                XCTAssertEqual(backing.calls, [.inventoryChanged, .unreadable].contains(trial) ? 1 : 0)
+                XCTAssertEqual(remembered.value, 0)
+                XCTAssertNotNil(coordinator.failureReason)
+                XCTAssertEqual(coordinator.deferredRetirementDisplayIDs, [backing.displayID])
+                if trial != .missingMarker { XCTAssertEqual(try fixture.pending(), true) }
+            }
+        }
+    }
+
     func testFailedPublicationRetainsBackingAndPreservesSpecificFailure() {
         let coordinator = DisplayLifecycleCoordinator()
         var backing: Backing? = Backing()

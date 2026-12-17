@@ -108,6 +108,39 @@ final class TeardownResponsivenessTests: XCTestCase {
         return (manager, blockedExit)
     }
 
+    func testWaitingForAnotherDisplayYieldsToHeartbeatAndRechecksReuse() async throws {
+        let waiting = expectation(description: "new attachment would have to settle")
+        waiting.assertForOverFulfill = false
+        let backing = DisplayBacking()
+        let stage = Stage(testingBacking: backing,
+            onlineDisplayIDs: { backing.isAttached ? [backing.displayID] : [] },
+            reconfigurationCheck: {
+                waiting.fulfill()
+                throw DisplayHostHealth.ReconfigurationSettlingRefusal(
+                    underlyingError: .stageCreationFailed("fixture still settling"))
+            })
+        var creations = 0
+        let pool = DisplayPool(stageFactory: { _, _, _, _ in creations += 1; return stage })
+        let manager = SessionManager(pool: pool, runJanitor: false,
+            sessionFactory: { AgentSession(id: $0, slot: $1) })
+        let first = await manager.handle(TestController.createRequest(session: "first"))
+        XCTAssertTrue(first.ok)
+        let pending = Task { await manager.handle(TestController.createRequest(session: "next")) }
+        defer { pending.cancel() }
+        await fulfillment(of: [waiting], timeout: 2)
+        let heartbeat = await manager.handle(TestController.request("session.heartbeat", session: "first"))
+        XCTAssertTrue(heartbeat.ok)
+        let duplicate = await manager.handle(TestController.createRequest(session: "first"))
+        XCTAssertFalse(duplicate.ok)
+        let released = await manager.handle(TestController.request("session.destroy", session: "first"))
+        XCTAssertTrue(released.ok)
+        let second = await pending.value
+        XCTAssertTrue(second.ok, second.error ?? "")
+        XCTAssertEqual(creations, 1)
+        XCTAssertEqual(pool.sessionCount, 1)
+        _ = await manager.handle(TestController.request("session.destroy", session: "next"))
+    }
+
     func testAnotherSessionRemainsResponsiveWhileTeardownWaitsForProcessExit() async throws {
         let (manager, blockedExit) = try await makeHarness()
 

@@ -562,6 +562,19 @@ final class DisplayLifecycleContainmentTests: XCTestCase {
         }
     }
 
+    func testPersistedHealthRefusalNamesTheCauseAfterRestart() throws {
+        try withJournal { path in
+            var owner: DisplayLifecycleLease? = DisplayLifecycleLease(path: path)
+            try owner!.acquire()
+            owner!.trip("host health: swap_activity")
+            owner = nil
+            let restarted = DisplayLifecycleLease(path: path)
+            XCTAssertThrowsError(try restarted.acquire()) { error in
+                XCTAssertTrue(String(describing: error).contains("host health: swap_activity"))
+            }
+        }
+    }
+
     func testInterruptedMutationAndCircuitFailureSurviveRestart() throws {
         for trip in [false, true] {
             try withJournal { path in

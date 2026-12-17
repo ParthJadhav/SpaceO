@@ -10,6 +10,8 @@ public struct DisplaySafetyStatus: Codable, Sendable, Equatable {
     public var deferredRetirementDisplayIDs: [UInt32]? = nil
     /// Explicit diagnostic mode bypasses rolling creation admission, not mutation ownership.
     public var creationRateTestingOverride: Bool? = nil
+    /// Digest of the last layout on which this daemon verified a displacement rollback.
+    public var rejectedLayout: String? = nil
     public var allowsCreation: Bool { state == .ready && (deferredRetirementDisplayIDs ?? []).isEmpty }
 
     public init(state: State, reason: String? = nil) {
@@ -176,7 +178,9 @@ final class DisplayLifecycleLease: @unchecked Sendable {
                 throw refused("lifecycle journal is not a private bounded regular file")
             }
             guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
-                throw refused("another SpaceO process owns the display lifecycle")
+                let guidance = allowHostHealthRecovery
+                    ? ". Stop LaunchAgent supervision (KeepAlive), Viewer and MCP clients before recovery" : ""
+                throw refused("another SpaceO process owns the display lifecycle" + guidance)
             }
             var bytes = [UInt8](repeating: 0, count: 4096)
             let count = pread(fd, &bytes, bytes.count, 0)
@@ -475,6 +479,10 @@ final class DisplayLifecycleLease: @unchecked Sendable {
         }
     }
 
+    var hasPendingMutation: Bool {
+        lock.withLock { descriptor >= 0 && journal.pending && journal.failure == nil }
+    }
+
     func finish() throws {
         try lock.withLock {
             guard journal.failure == nil else { throw refused("display safety circuit is open") }
@@ -494,8 +502,11 @@ final class DisplayLifecycleLease: @unchecked Sendable {
     }
 
     private func requireHealthy() throws {
-        guard journal.failure == nil, !journal.pending,
-              journal.liveTestPending != true || ownsLiveTest else {
+        if let failure = journal.failure {
+            let detail = String(failure.prefix(512)).components(separatedBy: .controlCharacters).joined(separator: " ")
+            throw refused("display safety circuit is open: \(detail). Inspect docs/DISPLAY_SAFETY.md before recovery")
+        }
+        guard !journal.pending, journal.liveTestPending != true || ownsLiveTest else {
             throw refused("an earlier display mutation failed or never completed; "
                 + "inspect docs/DISPLAY_SAFETY.md before recovery")
         }
