@@ -50,6 +50,44 @@ final class ViewerSessionGroupingTests: XCTestCase {
         XCTAssertEqual(groups.last?.sessions.map(\.id), ["orphan"])
     }
 
+    func testRequestsFromMultipleControllersStayTogetherAndMatchKeyboardOrder() throws {
+        let older = "2026-07-30T00:00:00Z"
+        let newer = "2026-07-30T01:00:00Z"
+        let alpha = ("a", "Alpha")
+        let beta = ("b", "Beta")
+        var first = try session(id: "first", createdAt: older, owner: beta)
+        var second = try session(id: "second", createdAt: newer, owner: alpha)
+        first.agentPauseReason = "Approve"
+        second.agentPauseReason = "Confirm"
+        var orphan = try session(id: "gone", createdAt: older, owner: beta)
+        orphan.agentPauseReason = "Left over"
+        orphan.runtimeAttached = false
+        var paused = try session(id: "paused", createdAt: older, owner: alpha)
+        paused.inputPaused = true
+        let working = try session(id: "working", createdAt: newer, owner: beta)
+        let rows = [second, working, orphan, paused, first]
+        let sections = ViewerSessionGrouping.Sections(rows)
+        XCTAssertEqual(sections.waiting.map(\.id), ["first", "second"])
+        XCTAssertEqual(sections.groups.map(\.label), ["Alpha", "Beta"])
+        XCTAssertEqual(sections.groups.flatMap { $0.sessions.map(\.id) }, ["paused", "working"])
+        XCTAssertEqual(ViewerSessionNavigation.order(rows), ["first", "second", "paused", "working"])
+
+        first.agentPauseReason = nil
+        let after = ViewerSessionGrouping.Sections([first, second, paused])
+        XCTAssertEqual(after.waiting.map(\.id), ["second"])
+        XCTAssertEqual(after.groups.flatMap { $0.sessions.map(\.id) }, ["paused", "first"])
+    }
+
+    func testPreviewShowsTheCorrectAppForEachCrop() {
+        typealias Page = PreviewStreamSession.Page
+        let shared = ViewerPreview.sharedDisplay
+        let left = CGRect(x: 0, y: 0, width: 960, height: 1080)
+        XCTAssertEqual(Page.pages(displayID: shared, crop: nil), [.notes, .invoice])
+        XCTAssertEqual(Page.pages(displayID: shared, crop: left), [.notes])
+        XCTAssertEqual(Page.pages(displayID: shared, crop: left.offsetBy(dx: 960, dy: 0)), [.invoice])
+        XCTAssertEqual(Page.pages(displayID: ViewerPreview.exclusiveDisplay, crop: nil), [.flights])
+    }
+
     func testGroupKeysAreStableAcrossLabelCase() throws {
         let groups = ViewerSessionGrouping.groups([
             try session(id: "a", createdAt: "2026-07-30T00:00:00Z", owner: ("x", "Codex")),

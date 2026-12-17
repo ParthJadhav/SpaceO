@@ -17,23 +17,85 @@ struct SidebarView: View {
     /// Group keys the person folded up. Per window, not persisted: a fresh launch shows all.
     @State private var collapsedGroups: Set<String> = []
     @State private var displaysExpanded = false
+    @FocusState private var searching: Bool
 
     var body: some View {
-        if let pane = model.settingsPane {
-            SettingsSidebar(pane: pane)
-        } else {
-            sessionsList
+        VStack(spacing: 0) {
+            if let pane = model.settingsPane {
+                SettingsSidebar(pane: pane)
+            } else {
+                header
+                sessionsList
+                footer
+            }
         }
+        .background(WorkspaceBackdrop().opacity(0.45))
+        .navigationSplitViewColumnWidth(min: 238, ideal: 282, max: 380)
+    }
+
+    private var header: some View {
+        @Bindable var model = model
+        return VStack(spacing: 12) {
+            HStack(spacing: 9) {
+                Text("Sessions")
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Menu { NewSessionMenuItems() } label: {
+                    Image(systemName: "plus")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                }
+                .menuStyle(.borderlessButton)
+                .foregroundStyle(Color.accentColor)
+                .menuIndicator(.hidden)
+                .frame(width: 32, height: 32)
+                .viewerGlass(in: Circle(), interactive: true)
+                .fixedSize()
+                .disabled(model.connectivity != .connected)
+                .accessibilityLabel("New Session")
+                .help("New Session (⇧⌘N)")
+            }
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search", text: $model.searchText)
+                    .textFieldStyle(.plain)
+                    .accessibilityLabel("Search sessions")
+                    .focused($searching)
+                    .onExitCommand { model.searchText = ""; searching = false }
+                if !model.searchText.isEmpty {
+                    Button { model.searchText = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .viewerGlassBackground(in: Capsule())
+            .overlay(Capsule().strokeBorder(searching ? Color.accentColor : .clear, lineWidth: 2))
+        }
+        .padding(.horizontal, 15)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
     }
 
     @ViewBuilder
     private var sessionsList: some View {
-        @Bindable var model = model
         let sessions = model.filteredSessions
-        let groups = ViewerSessionGrouping.groups(sessions)
+        let sections = ViewerSessionGrouping.Sections(sessions)
+        let groups = sections.groups
         let now = Date()
 
         List(selection: selection) {
+            if !sections.waiting.isEmpty {
+                Section {
+                    ForEach(sections.waiting, id: \.id) { sessionRow($0, now: now) }
+                } header: {
+                    sectionHeader("Needs You", count: sections.waiting.count)
+                }
+            }
             if sessions.isEmpty {
                 emptyRow
             } else if groups.count == 1, let group = groups.first {
@@ -70,9 +132,18 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .searchable(text: $model.searchText, placement: .sidebar, prompt: "Search sessions")
-        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
-        .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
+        .scrollContentBackground(.hidden)
+        .foregroundStyle(Color(nsColor: .labelColor))
+        .onChange(of: model.canvasMode, initial: true) { _, mode in
+            if mode == .display { displaysExpanded = true }
+        }
+        .onChange(of: model.selectedSessionID) { _, id in
+            // A keyboard shortcut or notification can select a session outside the search.
+            if let id, !model.searchText.isEmpty,
+               !model.filteredSessions.contains(where: { $0.id == id }) {
+                model.searchText = ""
+            }
+        }
     }
 
     // MARK: - Selection
@@ -108,15 +179,11 @@ struct SidebarView: View {
     // MARK: - Rows
 
     private func sectionHeader(_ title: String, count: Int) -> some View {
-        HStack {
-            Text(title).lineLimit(1)
-            Spacer()
-            Text("\(count)")
-                .monospacedDigit()
-                .foregroundStyle(.tertiary)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title), \(count)")
+        Text(count > 1 ? "\(title) (\(count))" : title)
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+            .lineLimit(1)
+            .accessibilityLabel("\(title), \(count)")
     }
 
     @ViewBuilder
@@ -147,9 +214,10 @@ struct SidebarView: View {
     private func sessionRow(_ session: SessionInfo, now: Date) -> some View {
         let status = model.status(of: session, now: now)
         let title = ViewerSessionGrouping.displayTitle(session)
-        return HStack(spacing: 10) {
-            SessionIconView(session: session, status: status, size: 26)
-            VStack(alignment: .leading, spacing: 2) {
+        let selected = model.canvasMode == .session && model.selectedSessionID == session.id
+        return HStack(spacing: 9) {
+            AppIconView(app: session.apps.first, size: 32)
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(title)
                         .font(.body.weight(.medium))
@@ -157,18 +225,39 @@ struct SidebarView: View {
                         .truncationMode(.middle)
                     Spacer(minLength: 0)
                     if let tag = ViewerSessionColorTag(wire: session.colorTag) {
-                        Circle().fill(tag.color).frame(width: 7, height: 7)
+                        Circle().fill(tag.color).frame(width: 8, height: 8)
+                            .overlay(Circle().stroke(selected ? .white : .clear, lineWidth: 1))
+                            .drawingGroup()
                             .help(tag.title)
                     }
                 }
-                Text(rowDetail(session, status: status))
-                    .font(.caption)
-                    .foregroundStyle(status.kind.isAlerting ? AnyShapeStyle(status.kind.color)
-                                                             : AnyShapeStyle(.secondary))
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Image(systemName: status.kind.systemImage)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(selected ? .white : status.kind.color)
+                        .drawingGroup()
+                    Text(status.kind == .needsYou
+                         ? ViewerSessionGrouping.groupLabel(session).label : status.title)
+                        .font(.callout)
+                    if !session.apps.isEmpty {
+                        Text("· " + ViewerSessionStatus.appsSummary(session))
+                            .font(.callout)
+                            .truncationMode(.tail)
+                    }
+                }
+                .foregroundStyle(selected ? Color.white.opacity(0.88) : Color(nsColor: .secondaryLabelColor))
+                .lineLimit(1)
+                if status.kind.isAlerting {
+                    Text(status.detail)
+                        .font(.callout)
+                        .foregroundStyle(selected ? Color.white : Color(nsColor: .secondaryLabelColor))
+                        .lineLimit(2)
+                }
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 7)
+        .sidebarHighlight(selected)
+        .contentShape(Rectangle())
         .tag(SidebarItem.session(session.id))
         .contextMenu { SessionContextMenu(session: session) }
         .help(ViewerSessionGrouping.showsIdentifier(session) ? "\(title) — \(session.id)" : title)
@@ -181,20 +270,13 @@ struct SidebarView: View {
         .accessibilityAction(named: "Take Control") { model.takeControl(for: session.id) }
     }
 
-    private func rowDetail(_ session: SessionInfo, status: ViewerSessionStatus) -> String {
-        switch status.kind {
-        case .idle: status.detail
-        case .working: "Working · \(status.detail)"
-        case .needsYou: "Needs you · \(status.detail)"
-        case .paused: "Paused · \(ViewerSessionStatus.appsSummary(session))"
-        case .youHaveControl, .cleaningUp, .abandoned, .breach: status.title
-        }
-    }
-
     private func displayRow(_ display: DisplayEntry) -> some View {
-        let count = model.sessions.filter {
+        let sessions = model.sessions.filter {
             $0.displayID == display.id && $0.runtimeAttached != false
-        }.count
+        }
+        let count = sessions.count
+        let summary = sessions.prefix(3).map(ViewerSessionGrouping.displayTitle).joined(separator: " · ")
+        let detail = sessions.isEmpty ? "No sessions" : summary
         return HStack(spacing: 10) {
             Image(systemName: "display")
                 .font(.body)
@@ -203,17 +285,17 @@ struct SidebarView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(ViewerStyle.displayTitle(display, among: model.stages))
                     .lineLimit(1)
-                Text("\(count) session\(count == 1 ? "" : "s") · "
-                     + ViewerStyle.resolution(display.bounds.width, display.bounds.height)
-                     + (display.isActive ? "" : " · inactive"))
+                Text(display.isActive ? detail : "Inactive")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 6)
+        .sidebarHighlight(model.canvasMode == .display && model.selectedID == display.id)
         .tag(SidebarItem.display(display.id))
-        .help("Show every session on this display (display \(display.id))")
+        .help("\(count) session\(count == 1 ? "" : "s") · \(ViewerStyle.resolution(display.bounds.width, display.bounds.height))"
+              + " · Display \(display.id)")
         .contextMenu {
             Button("Show Whole Display") { model.selectDisplay(display.id) }
             Divider()
@@ -253,58 +335,40 @@ struct SidebarView: View {
     // MARK: - Footer
 
     private var footer: some View {
-        HStack(spacing: 8) {
-            Button { model.showSettings(.spaceo) } label: {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(ViewerStyle.connectivityColor(model.connectivity))
-                        .frame(width: 7, height: 7)
-                    Text(serviceText)
-                        .lineLimit(1)
-                    let issues = model.issues.count
-                    if issues > 0 {
-                        Text("· \(issues) issue\(issues == 1 ? "" : "s")")
-                            .foregroundStyle(.orange)
+        VStack(alignment: .leading, spacing: 10) {
+            Button { model.showSettings(.agents) } label: {
+                Label("Connect an Agent", systemImage: "link")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            Divider()
+            HStack {
+                Button { model.showSettings(.spaceo) } label: {
+                    HStack(spacing: 8) {
+                        StatusLight(color: ViewerStyle.connectivityColor(model.connectivity))
+                        Text(serviceText).lineLimit(1)
+                        if !model.issues.isEmpty {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(ViewerStyle.attention)
+                                .accessibilityLabel("Needs attention")
+                        }
                     }
                 }
-                .contentShape(Rectangle())
+                .help("SpaceO status and health")
+                Spacer()
+                Button { model.showSettings(.general) } label: {
+                    Image(systemName: "gearshape").font(.title3)
+                        .frame(width: 26, height: 26).contentShape(Rectangle())
+                }
+                .help("Settings (⌘,)")
+                .accessibilityLabel("Settings")
             }
-            .buttonStyle(.plain)
-            .help("SpaceO status and health")
-            .accessibilityLabel("SpaceO status: \(serviceText). Show details.")
-
-            Spacer()
-
-            Button { model.showSettings(.general) } label: {
-                Image(systemName: "gearshape")
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .help("Settings (⌘,)")
-            .accessibilityLabel("Settings")
-
-            Menu {
-                NewSessionMenuItems()
-            } label: {
-                Image(systemName: "plus")
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(model.connectivity != .connected)
-            .help("New Session")
-            .accessibilityLabel("New Session")
         }
-        .font(.caption)
+        .buttonStyle(.plain)
+        .font(.callout)
         .foregroundStyle(.secondary)
-        .padding(.leading, 14)
-        .padding(.trailing, 8)
-        .padding(.vertical, 7)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
     }
 
     private var serviceText: String {
@@ -379,7 +443,7 @@ private struct SettingsSidebar: View {
             .padding(.vertical, 4)
             .selectionDisabled()
 
-            Section("Settings") {
+            Section {
                 ForEach(ViewerSettingsPane.allCases) { item in
                     HStack(spacing: 10) {
                         SettingsPaneIcon(pane: item)
@@ -390,13 +454,17 @@ private struct SettingsSidebar: View {
                                 .accessibilityLabel("Needs attention")
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 6)
+                    .sidebarHighlight(pane == item)
                     .tag(item)
                 }
+            } header: {
+                Text("Settings").foregroundStyle(Color(nsColor: .secondaryLabelColor))
             }
         }
         .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
+        .scrollContentBackground(.hidden)
+        .foregroundStyle(Color(nsColor: .labelColor))
     }
 
     private func badge(for item: ViewerSettingsPane) -> Bool {
@@ -405,6 +473,22 @@ private struct SettingsSidebar: View {
         case .spaceo: model.connectivity != .connected || !model.issues.isEmpty
         default: false
         }
+    }
+}
+
+private extension View {
+    /// The selected task stays legible while keyboard focus is on the remote screen.
+    func sidebarHighlight(_ selected: Bool) -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(selected ? Color.white : Color(nsColor: .labelColor))
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(nsColor: .selectedContentBackgroundColor).gradient)
+                        .padding(.horizontal, -9)
+                        .padding(.vertical, -4)
+                }
+            }
     }
 }
 

@@ -6,6 +6,18 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-17
+
+### Added
+
+- SpaceO Viewer groups requests for help under **Needs You**. Pause or take control beside
+  the task title, switch between shared screens, and open **Details** for session information
+  or activity. A floating control bar keeps zoom and screen selection below the picture.
+  The Viewer uses Liquid Glass on macOS 26 and later, with a frosted appearance on older Macs.
+  The new setup guide and sidebar link directly to agent connections.
+
+### Changed
+
 - Session listings refresh only the caller's sessions. Other agents' windows, action details,
   titles and handoff notes stay private. Operators can still inspect all sessions.
 - A late release cannot free a reused tile. While a second screen waits for ColorSync, another
@@ -24,6 +36,9 @@ All notable user-visible changes are recorded here. SpaceO follows
 - If macOS inserts the first virtual display between monitors and shifts a monitor by exactly
   its width, SpaceO can remove that display after settling and verify restoration before
   refusing the session. Unverified cleanup still blocks work (#70). Hardware validation pending.
+
+See the [release notes](docs/RELEASE_NOTES_1.1.0.md) for update instructions, rollback and
+the limits of isolated testing.
 
 ## [1.0.11] - 2026-11-30
 

@@ -92,6 +92,7 @@ struct FirstSessionWalkthrough: View {
     }
 
     @Environment(ViewerModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let presentation: Presentation
     let onDismiss: () -> Void
     @State private var page: Page
@@ -149,30 +150,25 @@ struct FirstSessionWalkthrough: View {
 
     private var welcomePage: some View {
         VStack(spacing: 22) {
-            SpaceOBrandMark()
-                .frame(width: 104, height: 104)
-                .shadow(color: .accentColor.opacity(0.35), radius: 28, y: 8)
-                .padding(.top, 12)
-            VStack(spacing: 8) {
-                Text("Welcome to SpaceO")
-                    .font(.system(size: 30, weight: .bold))
-                Text("Your AI agents get screens of their own. You watch, and step in whenever "
-                     + "they need a hand.")
-                    .font(.title3)
+            SessionIllustration()
+            VStack(spacing: 9) {
+                Text("Your Mac, still yours.")
+                    .font(.system(size: 34, weight: .bold))
+                Text("SpaceO gives AI agents their own screens so you can keep using yours.")
+                    .font(.system(size: 17))
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 460)
+                    .frame(maxWidth: 390)
             }
-            VStack(alignment: .leading, spacing: 16) {
-                feature("rectangle.on.rectangle", .blue, "A screen for every agent",
-                        "Agents work on virtual displays. Your windows, cursor and keyboard stay yours.")
-                feature("eye", .purple, "Watch them live",
-                        "Every session appears here the moment an agent starts it.")
-                feature("hand.raised", .orange, "Step in any time",
-                        "Take control with your own mouse and keyboard, then hand it back.")
+            .multilineTextAlignment(.center)
+            VStack(alignment: .leading, spacing: 14) {
+                feature("rectangle.on.rectangle", ViewerStyle.accent, "Follow each task",
+                        "Choose a session to see its apps and what the agent is doing.")
+                feature("hand.raised.fill", ViewerStyle.attention, "Step in when needed",
+                        "Take control, handle the request and hand the screen back.")
             }
-            .padding(.top, 6)
-            .frame(maxWidth: 470)
+            .padding(20)
+            .frame(maxWidth: 456, alignment: .leading)
+            .viewerGlassBackground(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
         .frame(maxWidth: .infinity)
     }
@@ -278,8 +274,7 @@ struct FirstSessionWalkthrough: View {
             } label: {
                 Text(primaryTitle).frame(minWidth: 90)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            .buttonStyle(WorkspaceActionStyle())
             .keyboardShortcut(.defaultAction)
         }
         .padding(.top, 18)
@@ -302,7 +297,7 @@ struct FirstSessionWalkthrough: View {
     private func go(to next: Page?) {
         guard let next else { return }
         forward = next.rawValue > page.rawValue
-        withAnimation(.snappy(duration: 0.32)) { page = next }
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.32)) { page = next }
     }
 
     // MARK: - Pieces
@@ -387,5 +382,43 @@ struct FirstSessionWalkthrough: View {
         .padding(14)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// A pair of separate desktops behind the app icon, shared by setup and the empty state.
+struct SessionIllustration: View {
+    var body: some View {
+        ZStack {
+            desktop(symbol: "safari.fill", tint: .blue, tilt: -10, offset: -73)
+            desktop(symbol: "doc.text.fill", tint: .orange, tilt: 10, offset: 73)
+            SpaceOBrandMark()
+                .frame(width: 90, height: 90)
+                .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+                .shadow(color: .black.opacity(0.16), radius: 12, y: 6)
+                .offset(y: 18)
+        }
+        .frame(width: 288, height: 136)
+        .accessibilityHidden(true)
+    }
+
+    private func desktop(symbol: String, tint: Color, tilt: Double, offset: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 3) {
+                ForEach(0..<3, id: \.self) { _ in
+                    Circle().fill(.white.opacity(0.85)).frame(width: 4, height: 4)
+                }
+            }
+            Image(systemName: symbol).font(.system(size: 29)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+        }
+        .padding(10)
+        .frame(width: 128, height: 84, alignment: .topLeading)
+        .background(LinearGradient(colors: [tint, tint.opacity(0.5)],
+                                   startPoint: .bottomLeading, endPoint: .topTrailing),
+                    in: RoundedRectangle(cornerRadius: 13))
+        .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.white.opacity(0.6)))
+        .shadow(color: tint.opacity(0.2), radius: 10, y: 7)
+        .rotationEffect(.degrees(tilt))
+        .offset(x: offset)
     }
 }

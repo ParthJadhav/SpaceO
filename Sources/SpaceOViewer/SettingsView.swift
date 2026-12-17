@@ -22,9 +22,8 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .frame(maxWidth: 720)
+        .frame(maxWidth: 760)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 
@@ -64,9 +63,9 @@ private struct PaneHeader: View {
     var body: some View {
         Section {
             HStack(spacing: 14) {
-                SettingsPaneIcon(pane: pane, size: 44)
+                SettingsPaneIcon(pane: pane, size: 48)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(pane.title).font(.title2.weight(.semibold))
+                    Text(pane.title).font(.system(size: 23, weight: .semibold))
                     Text(summary)
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -85,8 +84,8 @@ private struct GeneralSettingsPane: View {
 
     var body: some View {
         Form {
-            PaneHeader(pane: .general, summary: "How the Viewer looks and where it lives.")
-            Section("Console") {
+            PaneHeader(pane: .general, summary: "Choose how SpaceO starts and how you watch sessions.")
+            Section("Live view") {
                 Toggle(isOn: Binding(
                     get: { model.showAgentActions },
                     set: { model.setShowAgentActions($0) })) {

@@ -13,7 +13,7 @@ enum ViewerInspectorTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .session: "Session"
+        case .session: "Overview"
         case .activity: "Activity"
         }
     }
@@ -42,19 +42,25 @@ struct InspectorView: View {
                 get: { ViewerInspectorTab(model.inspectorSection) },
                 set: { model.inspectorSection = $0.section }
             )) {
-                ForEach(ViewerInspectorTab.allCases) { Text($0.title).tag($0) }
+                ForEach(ViewerInspectorTab.allCases) { tab in
+                    Text(tab.title).tag(tab)
+                }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            Divider()
+            .controlSize(.large)
+            .padding(16)
             switch ViewerInspectorTab(model.inspectorSection) {
             case .session: SessionInspector()
             case .activity: ActivityInspector()
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .foregroundStyle(Color(nsColor: .labelColor))
+        .padding(.bottom, 10)
+        .viewerGlassBackground(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .padding(8)
+        .background(WorkspaceBackdrop().opacity(0.72))
     }
 }
 
@@ -79,138 +85,141 @@ private struct SessionInspector: View {
     private func sessionForm(_ session: SessionInfo) -> some View {
         let status = model.status(of: session)
         let presentation = ViewerSessionPresentation(session: session)
-        return Form {
-            Section {
-                HStack(spacing: 12) {
-                    SessionIconView(session: session, status: status, size: 38)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(ViewerSessionGrouping.displayTitle(session))
-                            .font(.headline)
-                            .lineLimit(2)
-                        StatusBadge(status: status)
-                    }
-                }
-                .padding(.vertical, 2)
-                if status.kind != .idle && status.kind != .working {
-                    Text(status.detail)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                if ViewerAttention.needsHuman(session), !model.interactionEnabled {
-                    Button {
-                        model.takeControl(for: session.id)
-                    } label: {
-                        Label("Take Control", systemImage: "cursorarrow.click.2")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.purple)
-                    .disabled(!model.canTakeControl(of: session.id))
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if status.kind != .idle && status.kind != .working && status.kind != .needsYou {
+                    Label(status.detail, systemImage: status.kind.systemImage)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(status.kind.color)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let handoff = session.operatorHandoff {
-                    LabeledContent("Your last note", value: handoff.note ?? "No note")
+                    Label(handoff.note ?? "No note", systemImage: "text.bubble")
+                        .font(.callout)
+                        .textSelection(.enabled)
                 }
-            }
 
-            Section("Name & Colour") {
-                SessionAnnotationControls(session: session) { title, tag in
-                    model.annotateSession(session.id, title: title, colorTag: tag)
-                }
-            }
-
-            Section("Apps") {
-                if let failure = session.windowDiscoveryFailure {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(ViewerSessionStatus.staleWindowsDetail)
-                            Text(failure)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(3)
-                        }
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                block("Agent") {
+                    LabeledContent("Name", value: ViewerSessionGrouping.groupLabel(session).label)
+                    LabeledContent("Started") {
+                        Text(session.createdAt, format: .relative(presentation: .named))
                     }
-                }
-                if session.apps.isEmpty {
-                    Text("No apps open yet")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(session.apps, id: \.pid) { app in
-                        appRow(app, windows: session.windows.filter { $0.pid == app.pid })
-                    }
-                }
-            }
-
-            Section("Agent") {
-                LabeledContent("Controlled by", value: ownerText(session))
-                LabeledContent("Started") {
-                    Text(session.createdAt, format: .relative(presentation: .named))
-                }
-                if let last = session.lastAgentActionAt, session.lastAgentAction != nil {
-                    LabeledContent("Last action") {
-                        VStack(alignment: .trailing, spacing: 1) {
-                            Text(ViewerSessionStatus.actionPhrase(session))
-                                .lineLimit(2)
-                                .multilineTextAlignment(.trailing)
-                            Text(last, format: .relative(presentation: .named))
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
+                    if let last = session.lastAgentActionAt, session.lastAgentAction != nil {
+                        LabeledContent("Last action") {
+                            VStack(alignment: .trailing, spacing: 1) {
+                                Text(ViewerSessionStatus.actionPhrase(session))
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.trailing)
+                                Text(last, format: .relative(presentation: .named))
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
                         }
                     }
-                }
-                LabeledContent("Last minute") {
-                    TimelineView(.periodic(from: .now, by: 5)) { context in
-                        ActivitySparklineView(buckets: ViewerActivitySparkline.buckets(
-                            timestamps: model.agentActivity[session.id] ?? [],
-                            now: context.date))
-                    }
-                }
-                if let badge = presentation.badge, badge != .owned {
-                    LabeledContent("Lifecycle", value: badge.title)
-                }
-            }
-
-            Section {
-                DisclosureGroup("Technical Details", isExpanded: $showsTechnical) {
-                    LabeledContent("Session ID") {
-                        HStack(spacing: 6) {
-                            Text(session.id)
-                                .font(.caption.monospaced())
-                                .textSelection(.enabled)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            CopyButton(text: session.id, label: "Copy ID")
-                                .labelStyle(.iconOnly)
-                                .buttonStyle(.borderless)
+                    LabeledContent("Last minute") {
+                        TimelineView(.periodic(from: .now, by: 5)) { context in
+                            ActivitySparklineView(buckets: ViewerActivitySparkline.buckets(
+                                timestamps: model.agentActivity[session.id] ?? [],
+                                now: context.date))
                         }
                     }
-                    ViewerStyle.value("Display", "\(session.displayID)")
-                    ViewerStyle.value("Slot", "\(session.tileIndex + 1) of \(session.tileCapacity)"
-                                      + (session.exclusiveDisplay ? " · exclusive" : ""))
-                    ViewerStyle.value("Frame", ViewerStyle.resolution(session.width, session.height)
-                                      + " at \(Int(session.x)), \(Int(session.y))")
-                    ViewerStyle.value("Spaces", session.spaces.isEmpty
-                                      ? "Unavailable"
-                                      : session.spaces.map(String.init).joined(separator: ", "))
+                    if let badge = presentation.badge, badge != .owned {
+                        LabeledContent("Lifecycle", value: badge.title)
+                    }
                 }
-            }
-
-            Section {
-                Button("End Session…", role: .destructive) {
+                block("Open Apps") {
+                    if let failure = session.windowDiscoveryFailure {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(ViewerSessionStatus.staleWindowsDetail)
+                                Text(failure)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(3)
+                            }
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    if session.apps.isEmpty {
+                        Text("No apps open yet")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(session.apps, id: \.pid) { app in
+                            appRow(app, windows: session.windows.filter { $0.pid == app.pid })
+                        }
+                    }
+                }
+                block("Name and Colour") {
+                    SessionAnnotationControls(session: session) { title, tag in
+                        model.annotateSession(session.id, title: title, colorTag: tag)
+                    }
+                    .id(session.id)
+                }
+                DisclosureGroup("Technical details", isExpanded: $showsTechnical) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        LabeledContent("Session ID") {
+                            HStack(spacing: 6) {
+                                Text(session.id)
+                                    .font(.caption.monospaced())
+                                    .textSelection(.enabled)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                CopyButton(text: session.id, label: "Copy ID")
+                                    .labelStyle(.iconOnly)
+                                    .buttonStyle(.borderless)
+                            }
+                        }
+                        ViewerStyle.value("Display", "\(session.displayID)")
+                        ViewerStyle.value("Slot", "\(session.tileIndex + 1) of \(session.tileCapacity)"
+                                          + (session.exclusiveDisplay ? " · exclusive" : ""))
+                        ViewerStyle.value("Frame", ViewerStyle.resolution(session.width, session.height)
+                                          + " at \(Int(session.x)), \(Int(session.y))")
+                        ViewerStyle.value("Spaces", session.spaces.isEmpty
+                                          ? "Unavailable"
+                                          : session.spaces.map(String.init).joined(separator: ", "))
+                    }
+                    .font(.callout)
+                    .padding(.top, 10)
+                }
+                .foregroundStyle(.secondary)
+                Button(role: .destructive) {
                     model.request(.destroySession(session.id))
+                } label: {
+                    Label("End Session…", systemImage: "stop.circle")
+                        .foregroundStyle(ViewerStyle.destructive)
+                        .drawingGroup()
                 }
+                .buttonStyle(.plain)
                 .disabled(model.interactionEnabled)
             }
+            .padding(.horizontal, 12)
+            .padding(.top, 2)
+            .padding(.bottom, 22)
         }
-        .formStyle(.grouped)
+    }
+
+    private func block<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.headline)
+                .padding(.leading, 4)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 12) {
+                content()
+                    .labeledContentStyle(InspectorValueStyle())
+            }
+            .padding(13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ViewerStyle.paper.opacity(0.48), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        }
     }
 
     private func appRow(_ app: AppInfo, windows: [WindowInfo]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                AppIconView(app: app, size: 26)
+                AppIconView(app: app, size: 32)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(app.name)
                         .font(.body.weight(.medium))
@@ -236,18 +245,12 @@ private struct SessionInspector: View {
                     }
                 }
                 .font(.caption)
-                .padding(.leading, 36)
+                .padding(.leading, 42)
                 .help("Window \(window.windowID) · "
                       + ViewerStyle.resolution(window.width, window.height))
             }
         }
         .padding(.vertical, 2)
-    }
-
-    private func ownerText(_ session: SessionInfo) -> String {
-        guard let owner = session.controllerOwner else { return "Unknown" }
-        let label = owner.label.trimmingCharacters(in: .whitespacesAndNewlines)
-        return label.isEmpty ? owner.id : label
     }
 
     private func displayForm(_ display: DisplayEntry) -> some View {
@@ -310,7 +313,6 @@ private struct ActivityInspector: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .controlSize(.small)
             .disabled(model.selectedSession == nil)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -322,8 +324,10 @@ private struct ActivityInspector: View {
             } else {
                 List(visible) { event in
                     eventRow(event)
+                        .listRowSeparator(.hidden)
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
     }
@@ -333,10 +337,11 @@ private struct ActivityInspector: View {
             Image(systemName: event.isAgentAction ? "bolt.fill"
                   : ViewerStyle.severitySymbol(event.severity))
                 .font(.caption)
-                .foregroundStyle(event.isAgentAction && event.severity == .info
-                                 ? Color.secondary : ViewerStyle.severityColor(event.severity))
-                .frame(width: 14)
-                .padding(.top, 2)
+                .foregroundStyle(event.severity == .info
+                                 ? ViewerStyle.accent : ViewerStyle.severityColor(event.severity))
+                .drawingGroup()
+                .frame(width: 26, height: 26)
+                .background(.quaternary, in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(event.title)
@@ -368,7 +373,20 @@ private struct ActivityInspector: View {
                 }
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct InspectorValueStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            configuration.label
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                .fixedSize()
+            Spacer(minLength: 0)
+            configuration.content
+                .multilineTextAlignment(.trailing)
+        }
     }
 }

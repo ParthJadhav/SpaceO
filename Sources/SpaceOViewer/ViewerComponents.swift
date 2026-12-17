@@ -106,15 +106,13 @@ struct StatusBadge: View {
     let status: ViewerSessionStatus
 
     var body: some View {
-        Label(status.title, systemImage: status.kind.systemImage)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(status.kind == .idle ? Color.secondary : status.kind.color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(
-                (status.kind == .idle ? Color.secondary : status.kind.color).opacity(0.14),
-                in: Capsule())
-            .accessibilityElement(children: .combine)
+        HStack(spacing: 5) {
+            Image(systemName: status.kind.systemImage)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(status.kind.color)
+            Text(status.title)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -239,5 +237,36 @@ struct ActivitySparklineView: View {
         let total = buckets.reduce(0, +)
         return total == 0 ? "No agent actions in the last minute"
             : "\(total) agent action\(total == 1 ? "" : "s") in the last minute"
+    }
+}
+
+struct StatusLight: View {
+    let color: Color
+
+    var body: some View {
+        Circle().fill(color)
+            .frame(width: 7, height: 7)
+            .padding(3)
+            .background(color.opacity(0.14), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+/// Keep the control state distinct even when a remote app has keyboard focus.
+struct WorkspaceActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    var releasing = false
+    var secondary = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let tint = releasing ? Color(red: 0.75, green: 0.25, blue: 0.04) : Color.accentColor
+        return configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(secondary ? Color.primary : .white)
+            .padding(.horizontal, 16)
+            .frame(height: 36)
+            .viewerGlass(in: Capsule(), tint: secondary ? nil : tint, interactive: enabled)
+            .opacity(!enabled ? 0.48 : configuration.isPressed ? 0.75 : 1)
+            .contentShape(Capsule())
     }
 }

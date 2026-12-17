@@ -146,6 +146,12 @@ approval, or instructing users to disable Gatekeeper or SIP.
 
 ## Current status
 
+Version `1.1.0` is in preparation. It includes the [Viewer redesign](https://github.com/ParthJadhav/SpaceO/pull/76)
+and [multi-agent fixes](https://github.com/ParthJadhav/SpaceO/pull/75). See the
+[release notes](RELEASE_NOTES_1.1.0.md) and [preparation record](validation/2026-12-17-release-1.1.0.md).
+The live suite, computer-use matrix and signed-app behavior qualification remain outstanding.
+The signed candidate and publication require separate protected approvals.
+
 Version `1.0.11` is [published as latest](https://github.com/ParthJadhav/SpaceO/releases/tag/v1.0.11)
 as an **owner-directed maintenance release with a qualification
 exception**. On November 30, 2026 the owner directed that the fix for

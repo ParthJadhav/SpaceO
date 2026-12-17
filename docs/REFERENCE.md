@@ -252,9 +252,22 @@ display while the unowned display remains online. See [display safety](DISPLAY_S
 
 ## Viewer app
 
-`SpaceO Viewer` is a VM-style console for every online display: pick one in the sidebar, watch it
-live, and flip the **Control** toggle to drive it with your own mouse and keyboard — like sitting
-at a VM's console window.
+Choose a task in the SpaceO Viewer sidebar to watch it. **Needs You** gathers requests
+from all agents at the top. The other tasks are grouped by agent.
+Open **Virtual Displays** to see sessions sharing a screen, then select a tile to focus on it.
+
+- Click **+** beside **Sessions** to open an app or an empty session. **Connect an Agent** opens agent settings.
+- **Pause Agent** stops agent input. **Take Control** lets you use your mouse and keyboard
+  in the session. Use **Control-Command-Escape** to hand it back.
+- The floating bar below the picture contains zoom and **Details**. On shared screens, use
+  **Session** or **Whole Display** to switch views. Open **Details** to see **Overview** and
+  **Activity**. Rename the session, give it a colour or inspect recent actions.
+  **Option-Command-I** toggles the panel.
+- The toolbar offers screenshots and **Mini Monitor**. Use the latter to watch a task
+  in a small floating window while you work.
+
+The Viewer follows **Reduce transparency** in System Settings → Accessibility → Display.
+Turn it on for solid controls and a plain workspace background.
 
 ```bash
 make viewer
@@ -277,7 +290,7 @@ The viewer uses the same delivery path as the rest of SpaceO:
   currently holds a session. Arming Control on the monitor in front of you would send the
   Viewer's own input back to the desk it came from, which is the one thing this tool exists to
   avoid. An empty SpaceO display still inside its reuse grace is
-  refused for the same reason — there is nothing there to drive. The toggle also becomes
+  refused for the same reason — there is nothing there to drive. The button also becomes
   available only after the selected display has a live stream; if capture stops or fails, the
   viewer turns Control off, releases held remote keys, and reports the failure in text and
   through VoiceOver. The footer under the canvas distinguishes idle, starting, live, stalled and failed
@@ -289,7 +302,7 @@ The viewer uses the same delivery path as the rest of SpaceO:
   VoiceOver's Control-Option modifier; the tradeoff is that a remote app cannot receive this one
   chord. The surface help and status bar expose the shortcut while Control is active.
 - Drags stay with the window they started on; the keyboard follows the last window you clicked.
-- Session tiles are outlined with their session ids when a daemon is running (`session.list`
+- Session tiles are labelled with their titles or session IDs when a daemon is running (`session.list`
   over the daemon socket); without a daemon you get the plain display.
 - Viewer attempts delivery for every target process. It does not maintain a canvas/game denylist.
   An application may still ignore a synthetic event, but SpaceO attempts delivery instead of
@@ -304,7 +317,7 @@ back to ad-hoc signing and macOS may require the grants to be refreshed after a 
 Certificate-backed local builds request a secure timestamp. Public distribution never permits
 ad-hoc or Apple Development signing; the release pipeline requires an explicit Developer ID
 identity, notarizes and staples the artifacts, and fails closed if any trust check fails. The
-viewer creates no displays itself; agent displays appear when the daemon owns one or more sessions.
+Viewer asks the daemon to create and manage displays when you start sessions.
 
 ## Use
 

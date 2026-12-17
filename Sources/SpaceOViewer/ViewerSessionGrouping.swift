@@ -107,6 +107,21 @@ enum ViewerSessionGrouping {
             }
     }
 
+    /// The sidebar and keyboard shortcuts must agree even when several agents ask for help.
+    struct Sections {
+        let waiting: [SessionInfo]
+        let groups: [Group]
+
+        init(_ sessions: [SessionInfo]) {
+            let attached = sessions.filter { $0.runtimeAttached != false }
+            waiting = attached.filter(ViewerAttention.needsHuman).sorted {
+                if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+                return $0.id < $1.id
+            }
+            groups = ViewerSessionGrouping.groups(attached.filter { !ViewerAttention.needsHuman($0) })
+        }
+    }
+
     /// Titles are one line and bounded before they go on the wire.
     static func normalizedTitle(_ raw: String) -> String? {
         let single = raw.replacingOccurrences(of: "\n", with: " ")
