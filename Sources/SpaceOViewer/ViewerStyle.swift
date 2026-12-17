@@ -137,3 +137,98 @@ extension ViewerModel {
         }
     }
 }
+
+/// Glass is reserved for controls. Keep the screen itself on its existing rendering path.
+extension View {
+    func viewerGlass<S: InsettableShape>(in shape: S, tint: Color? = nil,
+                                         interactive: Bool = false) -> some View {
+        modifier(ViewerGlass(shape: shape, tint: tint, interactive: interactive))
+    }
+
+    /// Separate the material from text, input and scrolling in larger controls.
+    func viewerGlassBackground<S: InsettableShape>(in shape: S) -> some View {
+        background {
+            Color.clear.viewerGlass(in: shape).allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder
+    func viewerGlassGroup() -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            GlassEffectContainer(spacing: 6) { self }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
+
+private struct ViewerGlass<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(tint ?? ViewerStyle.paper, in: shape)
+                .overlay(shape.strokeBorder(.primary.opacity(0.18)).allowsHitTesting(false))
+        } else {
+            #if compiler(>=6.2)
+            if #available(macOS 26, *) {
+                content.glassEffect(.regular.tint(tint).interactive(interactive), in: shape)
+            } else {
+                content.background(frosted)
+            }
+            #else
+            content.background(frosted)
+            #endif
+        }
+    }
+
+    private var frosted: some View {
+        let rim = scheme == .dark ? 0.38 : 0.92
+        return shape.fill(.thinMaterial)
+            .opacity(0.56)
+            .overlay {
+                if let tint { shape.fill(tint.gradient) }
+            }
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(colors: [.white.opacity(rim), .white.opacity(0.07),
+                                            .white.opacity(rim * 0.7)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+            .allowsHitTesting(false)
+    }
+}
+
+/// Static colour for the window. The backdrop never samples the remote desktop.
+struct WorkspaceBackdrop: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack {
+            ViewerStyle.canvasBackdrop
+            if !reduceTransparency {
+                LinearGradient(colors: [.cyan.opacity(0.22), .clear, .indigo.opacity(0.26)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                RadialGradient(colors: [.blue.opacity(scheme == .dark ? 0.30 : 0.23), .clear],
+                               center: UnitPoint(x: 0.88, y: -0.1), startRadius: 0, endRadius: 480)
+                RadialGradient(colors: [.mint.opacity(0.32), .clear],
+                               center: UnitPoint(x: 0.12, y: 1), startRadius: 0, endRadius: 440)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}

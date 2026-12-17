@@ -29,7 +29,7 @@ struct SidebarView: View {
                 footer
             }
         }
-        .background(.thinMaterial)
+        .background(WorkspaceBackdrop().opacity(0.45))
         .navigationSplitViewColumnWidth(min: 238, ideal: 282, max: 380)
     }
 
@@ -42,14 +42,15 @@ struct SidebarView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Menu { NewSessionMenuItems() } label: {
-                    Image(systemName: "plus.circle.fill")
-                        .symbolRenderingMode(.hierarchical)
-                        .font(.system(size: 24))
-                        .frame(width: 28, height: 28)
+                    Image(systemName: "plus")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 32, height: 32)
                 }
                 .menuStyle(.borderlessButton)
                 .foregroundStyle(Color.accentColor)
                 .menuIndicator(.hidden)
+                .frame(width: 32, height: 32)
+                .viewerGlass(in: Circle(), interactive: true)
                 .fixedSize()
                 .disabled(model.connectivity != .connected)
                 .accessibilityLabel("New Session")
@@ -71,8 +72,8 @@ struct SidebarView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .frame(height: 29)
-            .background(.quaternary.opacity(0.6), in: Capsule())
+            .frame(height: 34)
+            .viewerGlassBackground(in: Capsule())
             .overlay(Capsule().strokeBorder(searching ? Color.accentColor : .clear, lineWidth: 2))
         }
         .padding(.horizontal, 15)
@@ -334,7 +335,7 @@ struct SidebarView: View {
     // MARK: - Footer
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             Button { model.showSettings(.agents) } label: {
                 Label("Connect an Agent", systemImage: "link")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -366,7 +367,8 @@ struct SidebarView: View {
         .buttonStyle(.plain)
         .font(.callout)
         .foregroundStyle(.secondary)
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
     }
 
     private var serviceText: String {
@@ -482,7 +484,7 @@ private extension View {
             .background {
                 if selected {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color(nsColor: .selectedContentBackgroundColor))
+                        .fill(Color(nsColor: .selectedContentBackgroundColor).gradient)
                         .padding(.horizontal, -9)
                         .padding(.vertical, -4)
                 }

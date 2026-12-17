@@ -8,7 +8,9 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 - SpaceO Viewer groups requests for help under **Needs You**. Pause or take control beside
   the task title, switch between shared screens, and open **Details** for session information
-  or activity. The new setup guide and sidebar link directly to agent connections.
+  or activity. A floating control bar keeps zoom and screen selection below the picture.
+  The Viewer uses Liquid Glass on macOS 26 and later, with a frosted appearance on older Macs.
+  The new setup guide and sidebar link directly to agent connections.
 
 - Session listings refresh only the caller's sessions. Other agents' windows, action details,
   titles and handoff notes stay private. Operators can still inspect all sessions.

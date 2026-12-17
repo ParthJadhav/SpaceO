@@ -137,13 +137,12 @@ private struct DetailView: View {
                             .frame(maxWidth: .infinity, minHeight: geometry.size.height)
                     }
                 }
-                .background(WelcomeBackdrop())
             } else {
                 NoSessionsView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(ViewerStyle.canvasBackdrop)
+        .background(WorkspaceBackdrop())
     }
 }
 
@@ -207,7 +206,6 @@ private struct NoSessionsView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(WelcomeBackdrop())
     }
 }
 
@@ -225,10 +223,6 @@ private struct SessionWorkspace: View {
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             CanvasFooter()
-        }
-        .background {
-            LinearGradient(colors: [.clear, Color.accentColor.opacity(0.045), .clear],
-                           startPoint: .top, endPoint: .bottom)
         }
     }
 
@@ -309,6 +303,7 @@ private struct WorkspaceHeader: View {
         }
         .controlSize(.large)
         .fixedSize()
+        .viewerGlassGroup()
     }
 
     private var controlButton: some View {
@@ -343,6 +338,7 @@ private struct WorkspaceHeader: View {
             Label(paused ? "Resume Agent" : "Pause Agent",
                   systemImage: paused ? "play.fill" : "pause.fill")
         }
+        .buttonStyle(WorkspaceActionStyle(secondary: true))
         .disabled(!model.canChangeAgentPause)
         .help(!model.canChangeAgentPause
               ? "Release control before pausing or resuming the agent"
@@ -489,7 +485,10 @@ struct SessionCanvas: View {
             .animation(.easeOut(duration: 0.15), value: hoverHint)
         }
         .onHover { hovering = $0 }
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .overlay(RoundedRectangle(cornerRadius: ViewerStyle.cornerRadius, style: .continuous)
+            .strokeBorder(.white.opacity(0.32), lineWidth: 1)
+            .allowsHitTesting(false))
+        .shadow(color: .black.opacity(0.16), radius: 15, y: 7)
     }
 
     /// The click-to-control affordance. A click on the canvas already asks for Control; this
@@ -740,19 +739,6 @@ private struct ControlIntroCard: View {
     }
 }
 
-private struct WelcomeBackdrop: View {
-    var body: some View {
-        ZStack {
-            ViewerStyle.canvasBackdrop
-            RadialGradient(colors: [Color.blue.opacity(0.18), .clear],
-                           center: UnitPoint(x: 0.25, y: 0.05), startRadius: 10, endRadius: 520)
-            RadialGradient(colors: [Color.orange.opacity(0.12), .clear],
-                           center: UnitPoint(x: 0.85, y: 0.2), startRadius: 10, endRadius: 460)
-        }
-        .ignoresSafeArea()
-    }
-}
-
 /// Saved or failed, the screenshot result appears where the person was looking, and leaves
 /// on its own.
 private struct ScreenshotToast: View {
@@ -870,7 +856,7 @@ private struct CanvasFooter: View {
     @Environment(ViewerModel.self) private var model
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             // Health is sampled once a second rather than published per frame (see
             // `ViewerModel.lastSampleAt`), so a stall shows up without a 30 Hz re-render.
             TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -913,11 +899,9 @@ private struct CanvasFooter: View {
                 .disabled(!model.canSwitchCanvasMode)
                 .help("Show only this session, or every session sharing its display")
             }
+            Divider().frame(height: 18)
             ZoomControl()
-                .padding(.horizontal, 9)
-                .frame(height: 32)
-                .background(.background, in: Capsule())
-                .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+            Divider().frame(height: 18)
             Button {
                 model.toggleInspector()
             } label: {
@@ -925,10 +909,7 @@ private struct CanvasFooter: View {
                     Label("Details", systemImage: "sidebar.right").fixedSize()
                     Image(systemName: "sidebar.right").font(.title3).fixedSize()
                 }
-                .padding(.horizontal, 10)
-                .frame(minHeight: 32)
-                .background(.background, in: Capsule())
-                .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+                .frame(minWidth: 24, minHeight: 32)
                 .foregroundStyle(model.inspectorVisible ? ViewerStyle.accent : Color.secondary)
                 .contentShape(Rectangle())
             }
@@ -940,9 +921,11 @@ private struct CanvasFooter: View {
         .lineLimit(1)
         .font(.callout)
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 18)
-        .frame(height: 38)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 17)
+        .frame(maxWidth: 700, minHeight: 44)
+        .viewerGlassBackground(in: Capsule())
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
     }
 
     private var driverText: String {

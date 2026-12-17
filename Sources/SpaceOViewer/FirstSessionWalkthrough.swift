@@ -168,7 +168,7 @@ struct FirstSessionWalkthrough: View {
             }
             .padding(20)
             .frame(maxWidth: 456, alignment: .leading)
-            .background(ViewerStyle.paper.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+            .viewerGlassBackground(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
         .frame(maxWidth: .infinity)
     }

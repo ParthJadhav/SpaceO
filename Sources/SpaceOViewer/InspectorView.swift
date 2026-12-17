@@ -56,7 +56,11 @@ struct InspectorView: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(.regularMaterial)
+        .foregroundStyle(Color(nsColor: .labelColor))
+        .padding(.bottom, 10)
+        .viewerGlassBackground(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .padding(8)
+        .background(WorkspaceBackdrop().opacity(0.72))
     }
 }
 
@@ -184,12 +188,13 @@ private struct SessionInspector: View {
                     model.request(.destroySession(session.id))
                 } label: {
                     Label("End Session…", systemImage: "stop.circle")
+                        .foregroundStyle(ViewerStyle.destructive)
+                        .drawingGroup()
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(ViewerStyle.destructive)
                 .disabled(model.interactionEnabled)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .padding(.top, 2)
             .padding(.bottom, 22)
         }
@@ -207,7 +212,7 @@ private struct SessionInspector: View {
             }
             .padding(13)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(ViewerStyle.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(ViewerStyle.paper.opacity(0.48), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         }
     }
 
@@ -334,6 +339,7 @@ private struct ActivityInspector: View {
                 .font(.caption)
                 .foregroundStyle(event.severity == .info
                                  ? ViewerStyle.accent : ViewerStyle.severityColor(event.severity))
+                .drawingGroup()
                 .frame(width: 26, height: 26)
                 .background(.quaternary, in: Circle())
             VStack(alignment: .leading, spacing: 2) {
@@ -376,7 +382,7 @@ private struct InspectorValueStyle: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             configuration.label
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 .fixedSize()
             Spacer(minLength: 0)
             configuration.content

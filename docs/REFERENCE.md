@@ -259,10 +259,15 @@ Open **Virtual Displays** to see sessions sharing a screen, then select a tile t
 - Click **+** beside **Sessions** to open an app or an empty session. **Connect an Agent** opens agent settings.
 - **Pause Agent** stops agent input. **Take Control** lets you use your mouse and keyboard
   in the session. Use **Control-Command-Escape** to hand it back.
-- **Details** below the picture opens **Overview** and **Activity**. Rename the session,
-  give it a colour or inspect recent actions. **Option-Command-I** toggles the panel.
+- The floating bar below the picture contains zoom and **Details**. On shared screens, use
+  **Session** or **Whole Display** to switch views. Open **Details** to see **Overview** and
+  **Activity**. Rename the session, give it a colour or inspect recent actions.
+  **Option-Command-I** toggles the panel.
 - The toolbar offers screenshots and **Mini Monitor**. Use the latter to watch a task
   in a small floating window while you work.
+
+The Viewer follows **Reduce transparency** in System Settings → Accessibility → Display.
+Turn it on for solid controls and a plain workspace background.
 
 ```bash
 make viewer

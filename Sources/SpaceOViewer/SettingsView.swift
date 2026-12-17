@@ -24,7 +24,6 @@ struct SettingsView: View {
         .scrollContentBackground(.hidden)
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(ViewerStyle.canvasBackdrop)
     }
 }
 

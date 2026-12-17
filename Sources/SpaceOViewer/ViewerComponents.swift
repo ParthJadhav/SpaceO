@@ -256,15 +256,16 @@ struct StatusLight: View {
 struct WorkspaceActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     var releasing = false
+    var secondary = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.body.weight(.medium))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .frame(height: 30)
-            .background((releasing ? Color(red: 0.75, green: 0.25, blue: 0.04) : .accentColor).gradient,
-                        in: Capsule())
+        let tint = releasing ? Color(red: 0.75, green: 0.25, blue: 0.04) : Color.accentColor
+        return configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(secondary ? Color.primary : .white)
+            .padding(.horizontal, 16)
+            .frame(height: 36)
+            .viewerGlass(in: Capsule(), tint: secondary ? nil : tint, interactive: enabled)
             .opacity(!enabled ? 0.48 : configuration.isPressed ? 0.75 : 1)
             .contentShape(Capsule())
     }
