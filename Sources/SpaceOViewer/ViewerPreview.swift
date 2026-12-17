@@ -351,19 +351,30 @@ final class PreviewStreamSession: ViewerDisplayStreamSession, @unchecked Sendabl
     }
 
     private static func drawDesktop(in bounds: CGRect, pages: [Page]) {
-        let wallpaper = NSGradient(colors: [
-            NSColor(calibratedRed: 0.10, green: 0.16, blue: 0.36, alpha: 1),
-            NSColor(calibratedRed: 0.36, green: 0.22, blue: 0.48, alpha: 1),
-            NSColor(calibratedRed: 0.86, green: 0.47, blue: 0.36, alpha: 1),
-        ])
-        wallpaper?.draw(in: bounds, angle: -35)
-        NSColor.black.withAlphaComponent(0.35).setFill()
-        NSBezierPath(rect: CGRect(x: 0, y: 0, width: bounds.width, height: 24)).fill()
+        // Abstract waves make it easy to see the edge of each preview screen.
+        let sky = NSColor(srgbRed: 0.45, green: 0.84, blue: 1, alpha: 1)
+        let sea = NSColor(srgbRed: 0.04, green: 0.38, blue: 0.94, alpha: 1)
+        let indigo = NSColor(srgbRed: 0.06, green: 0.11, blue: 0.54, alpha: 1)
+        NSGradient(colors: [sea, sky, .white])?.draw(in: bounds, angle: -30)
+        let width = bounds.width, height = bounds.height
+        for index in 0..<4 {
+            let rise = CGFloat(index) * height * 0.21
+            let wave = NSBezierPath()
+            wave.move(to: CGPoint(x: 0, y: height * 0.10 + rise))
+            wave.curve(to: CGPoint(x: width, y: rise - height * 0.15),
+                       controlPoint1: CGPoint(x: width * 0.3, y: height + rise),
+                       controlPoint2: CGPoint(x: width * 0.67, y: rise - height * 0.42))
+            wave.line(to: CGPoint(x: width, y: height))
+            wave.line(to: CGPoint(x: 0, y: height))
+            wave.close()
+            NSGradient(colors: index.isMultiple(of: 2) ? [sky, sea, indigo] : [indigo, sea, sky])?
+                .draw(in: wave, angle: 28)
+        }
         let tileWidth = bounds.width / CGFloat(pages.count)
         for (index, page) in pages.enumerated() {
             let tile = CGRect(x: CGFloat(index) * tileWidth, y: 24, width: tileWidth,
                               height: bounds.height - 24)
-            drawWindow(in: tile.insetBy(dx: tile.width * 0.08, dy: tile.height * 0.08), page: page)
+            drawWindow(in: tile.insetBy(dx: tile.width * 0.09, dy: tile.height * 0.09), page: page)
         }
     }
 
@@ -376,12 +387,12 @@ final class PreviewStreamSession: ViewerDisplayStreamSession, @unchecked Sendabl
         NSGraphicsContext.saveGraphicsState()
         shadow.set()
         NSColor(calibratedWhite: 0.98, alpha: 1).setFill()
-        NSBezierPath(roundedRect: frame, xRadius: 12, yRadius: 12).fill()
+        NSBezierPath(roundedRect: frame, xRadius: 26, yRadius: 26).fill()
         NSGraphicsContext.restoreGraphicsState()
 
         let bar = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: 52)
         NSColor(calibratedWhite: 0.93, alpha: 1).setFill()
-        NSBezierPath(roundedRect: bar, xRadius: 12, yRadius: 12).fill()
+        NSBezierPath(roundedRect: bar, xRadius: 24, yRadius: 24).fill()
         for (offset, color) in [(20.0, NSColor.systemRed), (40, .systemYellow), (60, .systemGreen)] {
             color.setFill()
             NSBezierPath(ovalIn: CGRect(x: frame.minX + offset, y: frame.minY + 20,
@@ -399,7 +410,7 @@ final class PreviewStreamSession: ViewerDisplayStreamSession, @unchecked Sendabl
                                    withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight),
                                                     .foregroundColor: color])
         }
-        let blue = NSColor(srgbRed: 0.20, green: 0.32, blue: 0.72, alpha: 1)
+        let blue = NSColor(srgbRed: 0.02, green: 0.35, blue: 0.82, alpha: 1)
         label(title, y: 120, size: 50, weight: .bold)
         switch page {
         case .flights:
@@ -407,7 +418,7 @@ final class PreviewStreamSession: ViewerDisplayStreamSession, @unchecked Sendabl
             for (index, flight) in ["08:30 – 11:15", "12:15 – 15:00", "18:40 – 21:30"].enumerated() {
                 let y = CGFloat(315 + index * 155)
                 let row = CGRect(x: frame.minX + 60, y: frame.minY + y, width: frame.width - 120, height: 128)
-                NSColor(calibratedWhite: 0.92, alpha: 1).setFill()
+                NSColor(calibratedWhite: 0.94, alpha: 1).setFill()
                 NSBezierPath(roundedRect: row, xRadius: 20, yRadius: 20).fill()
                 label(flight, x: 102, y: y + 39, size: 38, weight: .semibold)
                 label("Nonstop", x: 640, y: y + 44, size: 32, color: .darkGray)

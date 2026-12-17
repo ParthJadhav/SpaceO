@@ -153,7 +153,7 @@ struct FirstSessionWalkthrough: View {
             SessionIllustration()
             VStack(spacing: 9) {
                 Text("Your Mac, still yours.")
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .font(.system(size: 34, weight: .bold))
                 Text("SpaceO gives AI agents their own screens so you can keep using yours.")
                     .font(.system(size: 17))
                     .foregroundStyle(.secondary)
@@ -393,6 +393,7 @@ struct SessionIllustration: View {
             desktop(symbol: "doc.text.fill", tint: .orange, tilt: 10, offset: 73)
             SpaceOBrandMark()
                 .frame(width: 90, height: 90)
+                .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
                 .shadow(color: .black.opacity(0.16), radius: 12, y: 6)
                 .offset(y: 18)
         }

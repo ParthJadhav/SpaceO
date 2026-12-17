@@ -29,24 +29,26 @@ struct SidebarView: View {
                 footer
             }
         }
-        .background(ViewerStyle.rail)
+        .background(.thinMaterial)
         .navigationSplitViewColumnWidth(min: 238, ideal: 282, max: 380)
     }
 
     private var header: some View {
         @Bindable var model = model
-        return VStack(spacing: 16) {
+        return VStack(spacing: 12) {
             HStack(spacing: 9) {
-                SpaceOBrandMark().frame(width: 36, height: 36)
-                Text("SpaceO").font(.system(size: 21, weight: .bold, design: .rounded))
+                Text("Sessions")
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Menu { NewSessionMenuItems() } label: {
-                    Label("New", systemImage: "plus").font(.body.weight(.semibold))
-                        .padding(.horizontal, 10).frame(height: 29)
-                        .background(ViewerStyle.paper, in: Capsule())
-                        .overlay(Capsule().strokeBorder(ViewerStyle.hairline))
+                    Image(systemName: "plus.circle.fill")
+                        .symbolRenderingMode(.hierarchical)
+                        .font(.system(size: 24))
+                        .frame(width: 28, height: 28)
                 }
                 .menuStyle(.borderlessButton)
+                .foregroundStyle(Color.accentColor)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(model.connectivity != .connected)
@@ -55,8 +57,9 @@ struct SidebarView: View {
             }
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Find a session", text: $model.searchText)
+                TextField("Search", text: $model.searchText)
                     .textFieldStyle(.plain)
+                    .accessibilityLabel("Search sessions")
                     .focused($searching)
                     .onExitCommand { model.searchText = ""; searching = false }
                 if !model.searchText.isEmpty {
@@ -68,14 +71,13 @@ struct SidebarView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(ViewerStyle.paper, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(searching ? ViewerStyle.accent : ViewerStyle.hairline))
+            .frame(height: 29)
+            .background(.quaternary.opacity(0.6), in: Capsule())
+            .overlay(Capsule().strokeBorder(searching ? Color.accentColor : .clear, lineWidth: 2))
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 16)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 15)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
     }
 
     @ViewBuilder
@@ -90,9 +92,7 @@ struct SidebarView: View {
                 Section {
                     ForEach(sections.waiting, id: \.id) { sessionRow($0, now: now) }
                 } header: {
-                    Label("Needs you (\(sections.waiting.count))", systemImage: "hand.raised.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(ViewerStyle.attention)
+                    sectionHeader("Needs You", count: sections.waiting.count)
                 }
             }
             if sessions.isEmpty {
@@ -132,7 +132,7 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
-        .foregroundStyle(ViewerStyle.ink)
+        .foregroundStyle(Color(nsColor: .labelColor))
         .onChange(of: model.canvasMode, initial: true) { _, mode in
             if mode == .display { displaysExpanded = true }
         }
@@ -178,20 +178,11 @@ struct SidebarView: View {
     // MARK: - Rows
 
     private func sectionHeader(_ title: String, count: Int) -> some View {
-        HStack {
-            Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-            Text("\(count)")
-                .monospacedDigit()
-                .foregroundStyle(ViewerStyle.muted)
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .background(ViewerStyle.hairline, in: Capsule())
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
-        .foregroundStyle(ViewerStyle.muted)
-        .accessibilityLabel("\(title), \(count)")
+        Text(count > 1 ? "\(title) (\(count))" : title)
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+            .lineLimit(1)
+            .accessibilityLabel("\(title), \(count)")
     }
 
     @ViewBuilder
@@ -223,17 +214,18 @@ struct SidebarView: View {
         let status = model.status(of: session, now: now)
         let title = ViewerSessionGrouping.displayTitle(session)
         let selected = model.canvasMode == .session && model.selectedSessionID == session.id
-        return HStack(spacing: 11) {
-            AppIconView(app: session.apps.first, size: 34)
-            VStack(alignment: .leading, spacing: 5) {
+        return HStack(spacing: 9) {
+            AppIconView(app: session.apps.first, size: 32)
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(title)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.body.weight(.medium))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: 0)
                     if let tag = ViewerSessionColorTag(wire: session.colorTag) {
                         Circle().fill(tag.color).frame(width: 8, height: 8)
+                            .overlay(Circle().stroke(selected ? .white : .clear, lineWidth: 1))
                             .drawingGroup()
                             .help(tag.title)
                     }
@@ -241,42 +233,30 @@ struct SidebarView: View {
                 HStack(spacing: 5) {
                     Image(systemName: status.kind.systemImage)
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(status.kind.color)
+                        .foregroundStyle(selected ? .white : status.kind.color)
+                        .drawingGroup()
                     Text(status.kind == .needsYou
                          ? ViewerSessionGrouping.groupLabel(session).label : status.title)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(status.kind.isAlerting ? status.kind.color : ViewerStyle.muted)
+                        .font(.callout)
                     if !session.apps.isEmpty {
                         Text("· " + ViewerSessionStatus.appsSummary(session))
-                            .foregroundStyle(ViewerStyle.muted)
-                            .font(.system(size: 12))
+                            .font(.callout)
                             .truncationMode(.tail)
                     }
                 }
+                .foregroundStyle(selected ? Color.white.opacity(0.88) : Color(nsColor: .secondaryLabelColor))
                 .lineLimit(1)
                 if status.kind.isAlerting {
                     Text(status.detail)
                         .font(.callout)
-                        .foregroundStyle(ViewerStyle.muted)
+                        .foregroundStyle(selected ? Color.white : Color(nsColor: .secondaryLabelColor))
                         .lineLimit(2)
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .foregroundStyle(ViewerStyle.ink)
-        .background {
-            if selected {
-                ViewerStyle.rail.padding(.horizontal, -8).padding(.vertical, -2)
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(ViewerStyle.selection)
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(ViewerStyle.accent.opacity(0.28)))
-            }
-        }
+        .padding(.vertical, 7)
+        .sidebarHighlight(selected)
         .contentShape(Rectangle())
-        .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
         .tag(SidebarItem.session(session.id))
         .contextMenu { SessionContextMenu(session: session) }
         .help(ViewerSessionGrouping.showsIdentifier(session) ? "\(title) — \(session.id)" : title)
@@ -311,13 +291,7 @@ struct SidebarView: View {
             }
         }
         .padding(.vertical, 6)
-        .padding(.horizontal, 8)
-        .background {
-            if model.canvasMode == .display && model.selectedID == display.id {
-                ViewerStyle.rail.padding(-8)
-                RoundedRectangle(cornerRadius: 10).fill(ViewerStyle.selection)
-            }
-        }
+        .sidebarHighlight(model.canvasMode == .display && model.selectedID == display.id)
         .tag(SidebarItem.display(display.id))
         .help("\(count) session\(count == 1 ? "" : "s") · \(ViewerStyle.resolution(display.bounds.width, display.bounds.height))"
               + " · Display \(display.id)")
@@ -362,7 +336,7 @@ struct SidebarView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 14) {
             Button { model.showSettings(.agents) } label: {
-                Label("Connect an agent", systemImage: "link")
+                Label("Connect an Agent", systemImage: "link")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -390,9 +364,9 @@ struct SidebarView: View {
             }
         }
         .buttonStyle(.plain)
-        .font(.body.weight(.medium))
+        .font(.callout)
         .foregroundStyle(.secondary)
-        .padding(18)
+        .padding(16)
     }
 
     private var serviceText: String {
@@ -467,7 +441,7 @@ private struct SettingsSidebar: View {
             .padding(.vertical, 4)
             .selectionDisabled()
 
-            Section("Settings") {
+            Section {
                 ForEach(ViewerSettingsPane.allCases) { item in
                     HStack(spacing: 10) {
                         SettingsPaneIcon(pane: item)
@@ -478,23 +452,17 @@ private struct SettingsSidebar: View {
                                 .accessibilityLabel("Needs attention")
                         }
                     }
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(ViewerStyle.ink)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 9)
-                    .background {
-                        if pane == item {
-                            ViewerStyle.rail.padding(-8)
-                            RoundedRectangle(cornerRadius: 10).fill(ViewerStyle.selection)
-                        }
-                    }
+                    .padding(.vertical, 6)
+                    .sidebarHighlight(pane == item)
                     .tag(item)
                 }
+            } header: {
+                Text("Settings").foregroundStyle(Color(nsColor: .secondaryLabelColor))
             }
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
-        .foregroundStyle(ViewerStyle.ink)
+        .foregroundStyle(Color(nsColor: .labelColor))
     }
 
     private func badge(for item: ViewerSettingsPane) -> Bool {
@@ -503,6 +471,22 @@ private struct SettingsSidebar: View {
         case .spaceo: model.connectivity != .connected || !model.issues.isEmpty
         default: false
         }
+    }
+}
+
+private extension View {
+    /// The selected task stays legible while keyboard focus is on the remote screen.
+    func sidebarHighlight(_ selected: Bool) -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(selected ? Color.white : Color(nsColor: .labelColor))
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(nsColor: .selectedContentBackgroundColor))
+                        .padding(.horizontal, -9)
+                        .padding(.vertical, -4)
+                }
+            }
     }
 }
 

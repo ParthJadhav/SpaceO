@@ -221,12 +221,14 @@ private struct SessionWorkspace: View {
             WorkspaceHeader()
             NoticeStack()
             canvas
-                .padding(20)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(
-                    LinearGradient(colors: [ViewerStyle.canvasBackdrop, ViewerStyle.accent.opacity(0.055)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing))
             CanvasFooter()
+        }
+        .background {
+            LinearGradient(colors: [.clear, Color.accentColor.opacity(0.045), .clear],
+                           startPoint: .top, endPoint: .bottom)
         }
     }
 
@@ -263,15 +265,14 @@ private struct WorkspaceHeader: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
-        .padding(.vertical, 16)
-        .background(ViewerStyle.paper)
-        .overlay(alignment: .bottom) { Divider() }
+        .padding(.top, 18)
+        .padding(.bottom, 6)
     }
 
     private var identity: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(model.canvasTitle ?? "SpaceO")
-                .font(.system(size: 21, weight: .semibold))
+                .font(.title.bold())
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(model.canvasTitle ?? "")
@@ -279,6 +280,7 @@ private struct WorkspaceHeader: View {
                 if model.canvasMode == .session, let session = model.selectedSession {
                     let status = model.status(of: session)
                     StatusBadge(status: status).fixedSize()
+                    Text("·")
                     Text(ViewerSessionGrouping.groupLabel(session).label)
                     if !session.apps.isEmpty {
                         Text("· " + ViewerSessionStatus.appsSummary(session))
@@ -416,7 +418,7 @@ private struct NoticeStack: View {
                         message: "Without it you can watch a session, but not drive it."
                     ) {
                         Button("Allow…") { model.guidePermission(.accessibility) }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(WorkspaceActionStyle())
                     }
                 }
                 if let streamError {
@@ -487,7 +489,7 @@ struct SessionCanvas: View {
             .animation(.easeOut(duration: 0.15), value: hoverHint)
         }
         .onHover { hovering = $0 }
-        .shadow(color: .black.opacity(0.15), radius: 14, y: 5)
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
     }
 
     /// The click-to-control affordance. A click on the canvas already asks for Control; this
@@ -518,7 +520,7 @@ struct SessionCanvas: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
                 Button("Allow Screen Recording…") { model.guidePermission(.screenRecording) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(WorkspaceActionStyle())
                     .controlSize(.large)
                     .padding(.top, 4)
             }
@@ -912,19 +914,26 @@ private struct CanvasFooter: View {
                 .help("Show only this session, or every session sharing its display")
             }
             ZoomControl()
-            Divider().frame(height: 20)
+                .padding(.horizontal, 9)
+                .frame(height: 32)
+                .background(.background, in: Capsule())
+                .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
             Button {
                 model.toggleInspector()
             } label: {
                 ViewThatFits(in: .horizontal) {
                     Label("Details", systemImage: "sidebar.right").fixedSize()
-                    Image(systemName: "sidebar.right").font(.title3)
+                    Image(systemName: "sidebar.right").font(.title3).fixedSize()
                 }
-                .frame(minWidth: 26, minHeight: 28)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 32)
+                .background(.background, in: Capsule())
+                .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
                 .foregroundStyle(model.inspectorVisible ? ViewerStyle.accent : Color.secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .layoutPriority(-2) // Collapse to the symbol before truncating the session status.
             .help(model.inspectorVisible ? "Hide Details (⌥⌘I)" : "Show Details (⌥⌘I)")
             .accessibilityLabel(model.inspectorVisible ? "Hide Details" : "Show Details")
         }
@@ -932,9 +941,8 @@ private struct CanvasFooter: View {
         .font(.callout)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 18)
-        .frame(height: 48)
-        .background(ViewerStyle.paper)
-        .overlay(alignment: .top) { Divider() }
+        .frame(height: 38)
+        .padding(.bottom, 10)
     }
 
     private var driverText: String {

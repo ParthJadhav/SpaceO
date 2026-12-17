@@ -6,7 +6,7 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ## [Unreleased]
 
-- SpaceO Viewer groups requests for help under **Needs you**. Pause or take control beside
+- SpaceO Viewer groups requests for help under **Needs You**. Pause or take control beside
   the task title, switch between shared screens, and open **Details** for session information
   or activity. The new setup guide and sidebar link directly to agent connections.
 

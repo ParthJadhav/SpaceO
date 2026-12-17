@@ -38,24 +38,17 @@ struct InspectorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
+            Picker("Details", selection: Binding(
+                get: { ViewerInspectorTab(model.inspectorSection) },
+                set: { model.inspectorSection = $0.section }
+            )) {
                 ForEach(ViewerInspectorTab.allCases) { tab in
-                    let selected = tab == ViewerInspectorTab(model.inspectorSection)
-                    Button { model.inspectorSection = tab.section } label: {
-                        Label(tab.title, systemImage: tab == .session ? "info.circle" : "waveform.path.ecg")
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(selected ? ViewerStyle.accent : ViewerStyle.muted)
-                            .frame(maxWidth: .infinity, minHeight: 32)
-                            .background(selected ? ViewerStyle.paper : .clear,
-                                        in: RoundedRectangle(cornerRadius: 8))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    Text(tab.title).tag(tab)
                 }
             }
-            .padding(4)
-            .background(ViewerStyle.rail, in: RoundedRectangle(cornerRadius: 11))
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.large)
             .padding(16)
             switch ViewerInspectorTab(model.inspectorSection) {
             case .session: SessionInspector()
@@ -63,8 +56,7 @@ struct InspectorView: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .foregroundStyle(ViewerStyle.ink)
-        .background(ViewerStyle.paper)
+        .background(.regularMaterial)
     }
 }
 
@@ -90,7 +82,7 @@ private struct SessionInspector: View {
         let status = model.status(of: session)
         let presentation = ViewerSessionPresentation(session: session)
         return ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 16) {
                 if status.kind != .idle && status.kind != .working && status.kind != .needsYou {
                     Label(status.detail, systemImage: status.kind.systemImage)
                         .font(.callout.weight(.medium))
@@ -131,8 +123,7 @@ private struct SessionInspector: View {
                         LabeledContent("Lifecycle", value: badge.title)
                     }
                 }
-                Divider()
-                block("Open apps") {
+                block("Open Apps") {
                     if let failure = session.windowDiscoveryFailure {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
@@ -156,14 +147,12 @@ private struct SessionInspector: View {
                         }
                     }
                 }
-                Divider()
-                block("Session name & colour") {
+                block("Name and Colour") {
                     SessionAnnotationControls(session: session) { title, tag in
                         model.annotateSession(session.id, title: title, colorTag: tag)
                     }
                     .id(session.id)
                 }
-                Divider()
                 DisclosureGroup("Technical details", isExpanded: $showsTechnical) {
                     VStack(alignment: .leading, spacing: 10) {
                         LabeledContent("Session ID") {
@@ -200,21 +189,26 @@ private struct SessionInspector: View {
                 .foregroundStyle(ViewerStyle.destructive)
                 .disabled(model.interactionEnabled)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
+            .padding(.horizontal, 14)
+            .padding(.top, 2)
             .padding(.bottom, 22)
         }
     }
 
     private func block<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 13) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.headline)
+                .padding(.leading, 4)
                 .accessibilityAddTraits(.isHeader)
-            content()
-                .labeledContentStyle(InspectorValueStyle())
+            VStack(alignment: .leading, spacing: 12) {
+                content()
+                    .labeledContentStyle(InspectorValueStyle())
+            }
+            .padding(13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ViewerStyle.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func appRow(_ app: AppInfo, windows: [WindowInfo]) -> some View {
@@ -341,7 +335,7 @@ private struct ActivityInspector: View {
                 .foregroundStyle(event.severity == .info
                                  ? ViewerStyle.accent : ViewerStyle.severityColor(event.severity))
                 .frame(width: 26, height: 26)
-                .background(ViewerStyle.rail, in: Circle())
+                .background(.quaternary, in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(event.title)
@@ -382,7 +376,7 @@ private struct InspectorValueStyle: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             configuration.label
-                .foregroundStyle(ViewerStyle.muted)
+                .foregroundStyle(.secondary)
                 .fixedSize()
             Spacer(minLength: 0)
             configuration.content

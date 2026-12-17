@@ -252,11 +252,11 @@ display while the unowned display remains online. See [display safety](DISPLAY_S
 
 ## Viewer app
 
-Choose a task in the SpaceO Viewer sidebar to watch it. **Needs you** gathers requests
+Choose a task in the SpaceO Viewer sidebar to watch it. **Needs You** gathers requests
 from all agents at the top. The other tasks are grouped by agent.
 Open **Virtual Displays** to see sessions sharing a screen, then select a tile to focus on it.
 
-- **New** opens an app or an empty session. **Connect an agent** opens agent settings.
+- Click **+** beside **Sessions** to open an app or an empty session. **Connect an Agent** opens agent settings.
 - **Pause Agent** stops agent input. **Take Control** lets you use your mouse and keyboard
   in the session. Use **Control-Command-Escape** to hand it back.
 - **Details** below the picture opens **Overview** and **Activity**. Rename the session,

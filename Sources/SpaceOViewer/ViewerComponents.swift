@@ -106,15 +106,13 @@ struct StatusBadge: View {
     let status: ViewerSessionStatus
 
     var body: some View {
-        Label(status.title, systemImage: status.kind.systemImage)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(status.kind == .idle ? Color.secondary : status.kind.color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(
-                (status.kind == .idle ? Color.secondary : status.kind.color).opacity(0.14),
-                in: Capsule())
-            .accessibilityElement(children: .combine)
+        HStack(spacing: 5) {
+            Image(systemName: status.kind.systemImage)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(status.kind.color)
+            Text(status.title)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -254,18 +252,18 @@ struct StatusLight: View {
     }
 }
 
-/// A stable, high-contrast target for taking or releasing control, even in an inactive window.
+/// Keep the control state distinct even when a remote app has keyboard focus.
 struct WorkspaceActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     var releasing = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.body.weight(.semibold))
+            .font(.body.weight(.medium))
             .foregroundStyle(.white)
-            .padding(.horizontal, 15)
-            .frame(height: 34)
-            .background(releasing ? Color(red: 0.75, green: 0.25, blue: 0.04) : ViewerStyle.action,
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .background((releasing ? Color(red: 0.75, green: 0.25, blue: 0.04) : .accentColor).gradient,
                         in: Capsule())
             .opacity(!enabled ? 0.48 : configuration.isPressed ? 0.75 : 1)
             .contentShape(Capsule())
