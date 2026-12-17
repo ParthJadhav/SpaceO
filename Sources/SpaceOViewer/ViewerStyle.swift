@@ -2,9 +2,31 @@ import SpaceOKit
 import SwiftUI
 
 enum ViewerStyle {
-    static let cornerRadius: CGFloat = 10
-    /// The canvas backdrop: darker than the window so the agent's screen reads as the content.
-    static let canvasBackdrop = Color(nsColor: .underPageBackgroundColor)
+    static let cornerRadius: CGFloat = 13
+
+    // A cool, quiet workspace around the live image. Resolve both appearances at draw time.
+    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let rgb = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(rgb >> 16) / 255,
+                           green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+    }
+
+    static let paper = adaptive(0xffffff, 0x1e2027)
+    static let ink = adaptive(0x1a1d2a, 0xf3f4fa)
+    static let muted = adaptive(0x5b6071, 0xb2b7c8)
+    static let selection = adaptive(0xe3e7ff, 0x303558)
+    static let rail = adaptive(0xf2f4fa, 0x191b22)
+    static let accent = adaptive(0x4b51cf, 0xacaeff)
+    static let action = adaptive(0x4b51cf, 0x585ddc)
+    static let active = adaptive(0x08765a, 0x6ddebf)
+    static let destructive = adaptive(0xbf3337, 0xff8b85)
+    static let attention = adaptive(0x9a4a08, 0xffb575)
+    static let hairline = Color.primary.opacity(0.10)
+
+    static let canvasBackdrop = adaptive(0xf8f9fd, 0x14161c)
 
     static func connectivityColor(_ state: ViewerConnectivityState) -> Color {
         switch state {
@@ -65,12 +87,12 @@ extension ViewerSessionStatus.Kind {
     var color: Color {
         switch self {
         case .breach: .red
-        case .needsYou: .purple
+        case .needsYou: ViewerStyle.attention
         case .youHaveControl: .accentColor
         case .cleaningUp: .gray
         case .abandoned, .paused: .orange
-        case .working: .green
-        case .idle: .secondary
+        case .working: ViewerStyle.active
+        case .idle: ViewerStyle.muted
         }
     }
 

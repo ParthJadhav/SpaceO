@@ -256,9 +256,8 @@ final class PreviewStreamEngine: ViewerDisplayStreaming, @unchecked Sendable {
         onFrame: @escaping @Sendable (CMSampleBuffer) -> Void,
         onStopped: @escaping @Sendable (Error?) -> Void
     ) async throws -> any ViewerDisplayStreamSession {
-        let size = sourceRect?.size ?? pointSize
-        let session = PreviewStreamSession(size: size, tiles: sourceRect == nil ? 2 : 1,
-                                           onFrame: onFrame)
+        let session = PreviewStreamSession(displayID: displayID, size: pointSize,
+                                           sourceRect: sourceRect, onFrame: onFrame)
         session.begin()
         return session
     }
@@ -266,20 +265,22 @@ final class PreviewStreamEngine: ViewerDisplayStreaming, @unchecked Sendable {
 
 final class PreviewStreamSession: ViewerDisplayStreamSession, @unchecked Sendable {
     private let size: CGSize
-    private let tiles: Int
+    private let displayID: CGDirectDisplayID
+    private let queue = DispatchQueue(label: "spaceo.viewer.preview", qos: .utility)
     private let onFrame: @Sendable (CMSampleBuffer) -> Void
     private let timer: DispatchSourceTimer
     private var sample: CMSampleBuffer?
 
-    init(size: CGSize, tiles: Int, onFrame: @escaping @Sendable (CMSampleBuffer) -> Void) {
+    init(displayID: CGDirectDisplayID, size: CGSize, sourceRect: CGRect?,
+         onFrame: @escaping @Sendable (CMSampleBuffer) -> Void) {
+        self.displayID = displayID
         self.size = size
-        self.tiles = tiles
         self.onFrame = onFrame
-        timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer = DispatchSource.makeTimerSource(queue: queue)
+        sample = Self.makeSample(displayID: displayID, size: size, crop: sourceRect)
     }
 
     func begin() {
-        sample = Self.makeSample(size: size, tiles: tiles)
         timer.schedule(deadline: .now() + .milliseconds(50), repeating: .milliseconds(500))
         timer.setEventHandler { [weak self] in
             guard let self, let sample = self.sample else { return }
@@ -289,11 +290,30 @@ final class PreviewStreamSession: ViewerDisplayStreamSession, @unchecked Sendabl
     }
 
     func stop() async { timer.cancel() }
-    func updateCrop(_ sourceRect: CGRect?) async throws {}
+    func updateCrop(_ sourceRect: CGRect?) async throws {
+        // The preview shares the live stream's crop-only path when switching tiles.
+        queue.async { [self] in
+            sample = Self.makeSample(displayID: displayID, size: size, crop: sourceRect)
+        }
+    }
+
+    enum Page: String {
+        case flights = "Flights to Lisbon"
+        case notes = "Release notes"
+        case invoice = "March invoice"
+
+        static func pages(displayID: CGDirectDisplayID, crop: CGRect?) -> [Page] {
+            guard displayID == ViewerPreview.sharedDisplay else { return [.flights] }
+            guard let crop else { return [.notes, .invoice] }
+            return crop.minX > 0 ? [.invoice] : [.notes]
+        }
+    }
 
     /// A wallpaper and one mock app window per tile, drawn into an IOSurface-backed buffer the
     /// console can present the same way it presents a captured frame.
-    static func makeSample(size: CGSize, tiles: Int) -> CMSampleBuffer? {
+    private static func makeSample(displayID: CGDirectDisplayID, size displaySize: CGSize,
+                                   crop: CGRect?) -> CMSampleBuffer? {
+        let size = crop?.size ?? displaySize
         let width = max(64, Int(size.width)), height = max(64, Int(size.height))
         var buffer: CVPixelBuffer?
         let attributes: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary]
@@ -313,7 +333,8 @@ final class PreviewStreamSession: ViewerDisplayStreamSession, @unchecked Sendabl
         context.scaleBy(x: 1, y: -1)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        drawDesktop(in: CGRect(x: 0, y: 0, width: width, height: height), tiles: tiles)
+        drawDesktop(in: CGRect(x: 0, y: 0, width: width, height: height),
+                    pages: Page.pages(displayID: displayID, crop: crop))
         NSGraphicsContext.restoreGraphicsState()
 
         var format: CMVideoFormatDescription?
@@ -329,7 +350,7 @@ final class PreviewStreamSession: ViewerDisplayStreamSession, @unchecked Sendabl
         return sample
     }
 
-    private static func drawDesktop(in bounds: CGRect, tiles: Int) {
+    private static func drawDesktop(in bounds: CGRect, pages: [Page]) {
         let wallpaper = NSGradient(colors: [
             NSColor(calibratedRed: 0.10, green: 0.16, blue: 0.36, alpha: 1),
             NSColor(calibratedRed: 0.36, green: 0.22, blue: 0.48, alpha: 1),
@@ -338,16 +359,16 @@ final class PreviewStreamSession: ViewerDisplayStreamSession, @unchecked Sendabl
         wallpaper?.draw(in: bounds, angle: -35)
         NSColor.black.withAlphaComponent(0.35).setFill()
         NSBezierPath(rect: CGRect(x: 0, y: 0, width: bounds.width, height: 24)).fill()
-        let tileWidth = bounds.width / CGFloat(tiles)
-        for index in 0..<tiles {
+        let tileWidth = bounds.width / CGFloat(pages.count)
+        for (index, page) in pages.enumerated() {
             let tile = CGRect(x: CGFloat(index) * tileWidth, y: 24, width: tileWidth,
                               height: bounds.height - 24)
-            drawWindow(in: tile.insetBy(dx: tile.width * 0.08, dy: tile.height * 0.08),
-                       title: index == 0 ? "Flights to Lisbon" : "Acme Billing — Pay")
+            drawWindow(in: tile.insetBy(dx: tile.width * 0.08, dy: tile.height * 0.08), page: page)
         }
     }
 
-    private static func drawWindow(in frame: CGRect, title: String) {
+    private static func drawWindow(in frame: CGRect, page: Page) {
+        let title = page.rawValue
         let shadow = NSShadow()
         shadow.shadowBlurRadius = 30
         shadow.shadowOffset = NSSize(width: 0, height: -8)
@@ -372,27 +393,43 @@ final class PreviewStreamSession: ViewerDisplayStreamSession, @unchecked Sendabl
         (title as NSString).draw(at: CGPoint(x: frame.minX + 90, y: frame.minY + 16),
                                  withAttributes: titleAttributes)
 
-        let heading: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 30, weight: .bold),
-            .foregroundColor: NSColor(calibratedWhite: 0.12, alpha: 1)]
-        (title as NSString).draw(at: CGPoint(x: frame.minX + 40, y: frame.minY + 90),
-                                 withAttributes: heading)
-        NSColor(calibratedWhite: 0.86, alpha: 1).setFill()
-        var y = frame.minY + 150
-        for fraction in [0.82, 0.66, 0.74, 0.5, 0.7] where y < frame.maxY - 80 {
-            NSBezierPath(roundedRect: CGRect(x: frame.minX + 40, y: y,
-                                             width: (frame.width - 80) * fraction, height: 14),
-                         xRadius: 7, yRadius: 7).fill()
-            y += 34
+        func label(_ text: String, x: CGFloat = 62, y: CGFloat, size: CGFloat,
+                   color: NSColor = .black, weight: NSFont.Weight = .regular) {
+            (text as NSString).draw(at: CGPoint(x: frame.minX + x, y: frame.minY + y),
+                                   withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight),
+                                                    .foregroundColor: color])
         }
-        let button = CGRect(x: frame.minX + 40, y: min(y + 20, frame.maxY - 70),
-                            width: 180, height: 44)
-        NSColor.systemBlue.setFill()
-        NSBezierPath(roundedRect: button, xRadius: 10, yRadius: 10).fill()
-        let label: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
-            .foregroundColor: NSColor.white]
-        ("Continue" as NSString).draw(at: CGPoint(x: button.minX + 56, y: button.minY + 12),
-                                      withAttributes: label)
+        let blue = NSColor(srgbRed: 0.20, green: 0.32, blue: 0.72, alpha: 1)
+        label(title, y: 120, size: 50, weight: .bold)
+        switch page {
+        case .flights:
+            label("London   →   Lisbon     ·     One way", y: 202, size: 32, color: .darkGray)
+            for (index, flight) in ["08:30 – 11:15", "12:15 – 15:00", "18:40 – 21:30"].enumerated() {
+                let y = CGFloat(315 + index * 155)
+                let row = CGRect(x: frame.minX + 60, y: frame.minY + y, width: frame.width - 120, height: 128)
+                NSColor(calibratedWhite: 0.92, alpha: 1).setFill()
+                NSBezierPath(roundedRect: row, xRadius: 20, yRadius: 20).fill()
+                label(flight, x: 102, y: y + 39, size: 38, weight: .semibold)
+                label("Nonstop", x: 640, y: y + 44, size: 32, color: .darkGray)
+                label(["£124", "£169", "£143"][index], x: frame.width - 230,
+                      y: y + 39, size: 38, color: blue, weight: .semibold)
+            }
+        case .notes:
+            label("What’s new", y: 240, size: 36, color: blue, weight: .semibold)
+            label("Find requests for help in one place.", y: 312, size: 31)
+            label("Pause an agent or take over its screen.", y: 370, size: 31)
+        case .invoice:
+            label("Acme Billing", y: 202, size: 32, color: .darkGray)
+            label("Confirm it’s you", y: 367, size: 39, weight: .semibold)
+            label("Enter the code sent to your phone.", y: 432, size: 30, color: .darkGray)
+            for index in 0..<6 {
+                let box = CGRect(x: frame.minX + 62 + CGFloat(index * 94), y: frame.minY + 519,
+                                 width: 78, height: 94)
+                NSColor.lightGray.setStroke()
+                let path = NSBezierPath(roundedRect: box, xRadius: 12, yRadius: 12)
+                path.lineWidth = 3
+                path.stroke()
+            }
+        }
     }
 }

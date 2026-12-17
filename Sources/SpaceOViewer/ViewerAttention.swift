@@ -141,8 +141,8 @@ enum ViewerSessionNavigation {
     /// Navigator order: the same grouping and in-group order the sidebar shows, detached
     /// recovery records excluded (they cannot be selected as a canvas).
     static func order(_ sessions: [SessionInfo]) -> [String] {
-        ViewerSessionGrouping.groups(sessions.filter { $0.runtimeAttached != false })
-            .flatMap { $0.sessions.map(\.id) }
+        let sections = ViewerSessionGrouping.Sections(sessions)
+        return sections.waiting.map(\.id) + sections.groups.flatMap { $0.sessions.map(\.id) }
     }
 
     /// The session `offset` steps from `current`, wrapping. With nothing selected, forward

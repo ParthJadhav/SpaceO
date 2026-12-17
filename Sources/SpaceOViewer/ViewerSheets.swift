@@ -65,7 +65,7 @@ struct AgentPauseBanner: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "hand.raised.fill")
-                .foregroundStyle(compact ? Color.white : Color.purple)
+                .foregroundStyle(compact ? Color.white : ViewerStyle.attention)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Needs you")
                     .font(compact ? .caption2.weight(.semibold) : .callout.weight(.semibold))
@@ -85,8 +85,8 @@ struct AgentPauseBanner: View {
         .foregroundStyle(compact ? Color.white : Color.primary)
         .padding(.horizontal, compact ? 8 : 12)
         .padding(.vertical, compact ? 5 : 8)
-        .background(compact ? AnyShapeStyle(Color.purple.opacity(0.9))
-                            : AnyShapeStyle(Color.purple.opacity(0.12)),
+        .background(compact ? AnyShapeStyle(Color(red: 0.53, green: 0.25, blue: 0.06).opacity(0.96))
+                            : AnyShapeStyle(ViewerStyle.attention.opacity(0.12)),
                     in: RoundedRectangle(cornerRadius: compact ? 7 : 10, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(sessionTitle ?? sessionID) needs you: \(reason)")
@@ -103,6 +103,8 @@ struct SessionAnnotationControls: View {
 
     var body: some View {
         TextField("Name", text: $draftTitle, prompt: Text("Untitled session"))
+            .textFieldStyle(.roundedBorder)
+            .labelsHidden()
             .focused($editingTitle)
             .onSubmit { commitTitle() }
             .onChange(of: editingTitle) { _, focused in if !focused { commitTitle() } }
@@ -116,7 +118,8 @@ struct SessionAnnotationControls: View {
                     } label: {
                         Circle()
                             .fill(tag.color)
-                            .frame(width: 14, height: 14)
+                            .frame(width: 15, height: 15)
+                            .drawingGroup()
                             .overlay {
                                 if current {
                                     Circle().strokeBorder(Color.primary, lineWidth: 2)

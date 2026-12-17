@@ -16,10 +16,10 @@ struct ContentView: View {
             DetailView()
                 // Settings is a place of its own; the session inspector has nothing to say there.
                 .inspector(isPresented: Binding(
-                    get: { model.inspectorVisible && model.settingsPane == nil },
+                    get: { model.inspectorVisible && model.settingsPane == nil && model.canvasTitle != nil },
                     set: { model.inspectorVisible = $0 })) {
                     InspectorView()
-                        .inspectorColumnWidth(min: 270, ideal: 310, max: 420)
+                        .inspectorColumnWidth(min: 266, ideal: 294, max: 420)
                 }
                 .toolbar { ConsoleToolbar() }
                 .navigationTitle(model.settingsPane?.title ?? model.canvasTitle ?? "SpaceO")
@@ -165,8 +165,7 @@ private struct OfflineView: View {
             Button { model.startDaemon() } label: {
                 Text("Start SpaceO").frame(minWidth: 120)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            .buttonStyle(WorkspaceActionStyle())
             .keyboardShortcut(.defaultAction)
             .padding(.top, 4)
             if let error = model.daemonError {
@@ -187,19 +186,28 @@ private struct NoSessionsView: View {
     @Environment(ViewerModel.self) private var model
 
     var body: some View {
-        ContentUnavailableView {
-            Label("No sessions yet", systemImage: "rectangle.on.rectangle")
-        } description: {
-            Text("Sessions appear here as soon as an agent starts one. You can also open one "
-                 + "yourself.")
-        } actions: {
-            HStack {
+        VStack(spacing: 20) {
+            SessionIllustration()
+            Text("What would you like to work on?")
+                .font(.system(size: 26, weight: .semibold))
+                .multilineTextAlignment(.center)
+            Text("Start with an app, or connect an AI agent. Its screen will appear here.")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 380)
+            HStack(spacing: 12) {
                 Menu("New Session") { NewSessionMenuItems() }
                     .fixedSize()
                     .disabled(model.connectivity != .connected)
                 Button("Connect an Agent…") { model.showSettings(.agents) }
+                    .buttonStyle(WorkspaceActionStyle())
             }
+            .controlSize(.large)
         }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(WelcomeBackdrop())
     }
 }
 
@@ -210,11 +218,14 @@ private struct SessionWorkspace: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            WorkspaceHeader()
             NoticeStack()
             canvas
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
+                .padding(20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    LinearGradient(colors: [ViewerStyle.canvasBackdrop, ViewerStyle.accent.opacity(0.055)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing))
             CanvasFooter()
         }
     }
@@ -230,6 +241,131 @@ private struct SessionWorkspace: View {
         } else {
             SessionCanvas()
         }
+    }
+}
+
+/// Keep the session identity and the two primary actions visible together, even when the
+/// native toolbar collapses or the inspector is open in a narrow window.
+private struct WorkspaceHeader: View {
+    @Environment(ViewerModel.self) private var model
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                identity.frame(minWidth: 220)
+                Spacer(minLength: 0)
+                actions
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                identity
+                actions
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .background(ViewerStyle.paper)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private var identity: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(model.canvasTitle ?? "SpaceO")
+                .font(.system(size: 21, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(model.canvasTitle ?? "")
+            HStack(spacing: 8) {
+                if model.canvasMode == .session, let session = model.selectedSession {
+                    let status = model.status(of: session)
+                    StatusBadge(status: status).fixedSize()
+                    Text(ViewerSessionGrouping.groupLabel(session).label)
+                    if !session.apps.isEmpty {
+                        Text("· " + ViewerSessionStatus.appsSummary(session))
+                            .layoutPriority(-1)
+                    }
+                } else if let display = model.selected {
+                    Label(display.isSpaceO ? "Virtual display" : "View only", systemImage: "display")
+                    Text(ViewerStyle.resolution(display.bounds.width, display.bounds.height))
+                }
+            }
+            .lineLimit(1)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 9) {
+            if let session = model.selectedSession, model.canvasMode == .session,
+               !model.interactionEnabled, !model.previewControlChrome {
+                pauseButton(session)
+            }
+            if model.selected?.isSpaceO != false || model.interactionEnabled {
+                controlButton
+            }
+        }
+        .controlSize(.large)
+        .fixedSize()
+    }
+
+    private var controlButton: some View {
+        Button {
+            if model.interactionEnabled {
+                model.endHumanControl()
+            } else if !model.permissions.accessibility {
+                model.guidePermission(.accessibility)
+            } else if let id = model.selectedSessionID, model.canvasMode == .session {
+                model.takeControl(for: id)
+            } else {
+                model.beginHumanControl()
+            }
+        } label: {
+            let releasing = model.interactionEnabled || model.previewControlChrome
+            Label(releasing ? "Release Control" : "Take Control",
+                  systemImage: releasing ? "hand.raised.slash" : "cursorarrow.click.2")
+        }
+        .labelStyle(.titleAndIcon)
+        .buttonStyle(WorkspaceActionStyle(releasing: model.interactionEnabled || model.previewControlChrome))
+        // Missing Accessibility keeps the button live: pressing it explains how to fix that.
+        .disabled(!model.controlAvailable && !model.interactionEnabled
+                  && model.permissions.accessibility)
+        .help(controlHelp)
+    }
+
+    private func pauseButton(_ session: SessionInfo) -> some View {
+        let paused = session.inputPaused == true
+        return Button {
+            model.setSessionPaused(session.id, paused: !paused)
+        } label: {
+            Label(paused ? "Resume Agent" : "Pause Agent",
+                  systemImage: paused ? "play.fill" : "pause.fill")
+        }
+        .disabled(!model.canChangeAgentPause)
+        .help(!model.canChangeAgentPause
+              ? "Release control before pausing or resuming the agent"
+              : paused ? "Let the agent continue (⇧⌘P)" : "Stop the agent's input for now (⇧⌘P)")
+    }
+
+    private var controlHelp: String {
+        if model.interactionEnabled {
+            return "Hand the session back to the agent. "
+                + "\(ViewerControlPolicy.localExitDescription) always works."
+        }
+        if !model.controlAvailable {
+            if !model.permissions.screenRecording || !model.permissions.accessibility {
+                return "The Viewer needs Screen Recording and Accessibility permission first."
+            }
+            if model.selected?.isSpaceO == false {
+                return "Physical displays are view-only."
+            }
+            if model.selected != nil && !model.controlTargetAvailable {
+                return "Wait for an agent session on this display."
+            }
+            return "Waiting for the live view."
+        }
+        return "Use your own mouse and keyboard in this session. The agent pauses until you "
+            + "release control (⇧⌘I)."
     }
 }
 
@@ -254,15 +390,10 @@ private struct NoticeStack: View {
             VStack(spacing: 8) {
                 if let session = helpRequest, let reason = ViewerAttention.reason(session) {
                     NoticeCard(
-                        tint: .purple, systemImage: "hand.raised.fill",
-                        title: "The agent needs you",
+                        tint: ViewerStyle.attention, systemImage: "hand.raised.fill",
+                        title: "Your agent is waiting",
                         message: reason
-                    ) {
-                        Button("Take Control") { model.takeControl(for: session.id) }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.purple)
-                            .disabled(!model.canTakeControl(of: session.id))
-                    }
+                    )
                 }
                 ForEach(banners) { banner in
                     NoticeCard(
@@ -297,8 +428,8 @@ private struct NoticeStack: View {
                     }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 10)
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
             .transition(.opacity)
         }
     }
@@ -338,14 +469,6 @@ struct SessionCanvas: View {
                     PastePromptOverlay(prompt: pending.prompt)
                 }
                 StreamStallOverlay(prominent: model.interactionEnabled)
-                if !model.interactionEnabled, !model.previewControlChrome,
-                   model.permissions.screenRecording,
-                   let activity = model.selectedAgentActivityText {
-                    CanvasPill(text: activity, systemImage: "bolt.fill", tint: .green)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .padding(12)
-                        .allowsHitTesting(false)
-                }
                 if let movedAt = model.tileMovedAt {
                     TileMovedNotice(movedAt: movedAt)
                 }
@@ -360,11 +483,11 @@ struct SessionCanvas: View {
                     ScreenshotToast(result: result)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: ViewerStyle.cornerRadius, style: .continuous))
             .animation(.easeOut(duration: 0.15), value: hoverHint)
         }
         .onHover { hovering = $0 }
-        .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
+        .shadow(color: .black.opacity(0.15), radius: 14, y: 5)
     }
 
     /// The click-to-control affordance. A click on the canvas already asks for Control; this
@@ -436,8 +559,7 @@ struct SessionCanvas: View {
                         if status.kind != .idle {
                             Text(status.title)
                                 .font(.caption2)
-                                .foregroundStyle(status.kind == .working ? .white.opacity(0.75)
-                                                                          : status.kind.color)
+                                .foregroundStyle(.white.opacity(0.9))
                         }
                     }
                     .foregroundStyle(.white)
@@ -493,7 +615,7 @@ private struct ControlBoundary: View {
         let foreign = destination.map { !$0.isSessionApp } ?? false
         let tint = foreign ? Color.orange : Color.accentColor
         ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: ViewerStyle.cornerRadius, style: .continuous)
                 .strokeBorder(tint, lineWidth: 3)
                 .shadow(color: tint.opacity(0.6), radius: 8)
             HStack(spacing: 10) {
@@ -619,7 +741,7 @@ private struct ControlIntroCard: View {
 private struct WelcomeBackdrop: View {
     var body: some View {
         ZStack {
-            Color(nsColor: .windowBackgroundColor)
+            ViewerStyle.canvasBackdrop
             RadialGradient(colors: [Color.blue.opacity(0.18), .clear],
                            center: UnitPoint(x: 0.25, y: 0.05), startRadius: 10, endRadius: 520)
             RadialGradient(colors: [Color.orange.opacity(0.12), .clear],
@@ -752,9 +874,7 @@ private struct CanvasFooter: View {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let health = model.streamHealth(now: context.date)
                 HStack(spacing: 5) {
-                    Circle()
-                        .fill(healthColor(health))
-                        .frame(width: 7, height: 7)
+                    StatusLight(color: healthColor(health))
                     Text(model.permissions.screenRecording ? health.statusText : "No access")
                 }
                 .help(health.tooltip)
@@ -770,10 +890,12 @@ private struct CanvasFooter: View {
                     .help(note.text)
             }
             Spacer(minLength: 8)
-            Text(driverText)
-                .help(model.interactionEnabled
-                      ? "Your input has priority; the agent resumes when you release control"
-                      : "")
+            if model.note == nil {
+                Text(driverText)
+                    .help(driverText)
+                    .layoutPriority(-1)
+                Spacer(minLength: 0)
+            }
             if showsScopePicker {
                 Picker("Show", selection: Binding(
                     get: { model.canvasMode },
@@ -790,12 +912,29 @@ private struct CanvasFooter: View {
                 .help("Show only this session, or every session sharing its display")
             }
             ZoomControl()
+            Divider().frame(height: 20)
+            Button {
+                model.toggleInspector()
+            } label: {
+                ViewThatFits(in: .horizontal) {
+                    Label("Details", systemImage: "sidebar.right").fixedSize()
+                    Image(systemName: "sidebar.right").font(.title3)
+                }
+                .frame(minWidth: 26, minHeight: 28)
+                .foregroundStyle(model.inspectorVisible ? ViewerStyle.accent : Color.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(model.inspectorVisible ? "Hide Details (⌥⌘I)" : "Show Details (⌥⌘I)")
+            .accessibilityLabel(model.inspectorVisible ? "Hide Details" : "Show Details")
         }
         .lineLimit(1)
-        .font(.caption)
+        .font(.callout)
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 14)
-        .frame(height: 34)
+        .padding(.horizontal, 18)
+        .frame(height: 48)
+        .background(ViewerStyle.paper)
+        .overlay(alignment: .top) { Divider() }
     }
 
     private var driverText: String {
@@ -804,7 +943,11 @@ private struct CanvasFooter: View {
         }
         if model.canvasMode == .session, model.selectedSessionInputPaused { return "Agent paused" }
         if model.canvasMode == .display { return "Watching" }
-        return model.controlAvailable ? "Watching · click to take control" : "Watching"
+        if model.permissions.screenRecording, model.selectedAgentActivityText != nil,
+           let session = model.selectedSession {
+            return ViewerSessionStatus.actionPhrase(session)
+        }
+        return "Watching"
     }
 
     /// Only worth offering when the session shares its display, or the person is already
@@ -869,63 +1012,21 @@ private struct ConsoleToolbar: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             if model.settingsPane == nil, model.canvasTitle != nil {
-                controlButton
-                if let session = model.selectedSession, model.canvasMode == .session {
-                    pauseButton(session)
-                }
                 Button { model.saveScreenshot() } label: {
                     Label("Screenshot", systemImage: "camera")
                 }
                 .help("Save a screenshot of what the canvas shows (⇧⌘S)")
                 .disabled(model.selected == nil)
+                Button {
+                    MiniMonitorController.shared.setVisible(!model.miniMonitorVisible, model: model)
+                } label: {
+                    Label(model.miniMonitorVisible ? "Hide Mini Monitor" : "Show Mini Monitor",
+                          systemImage: model.miniMonitorVisible ? "pip.exit" : "pip.enter")
+                }
+                .help("Keep a small live view above your other windows (⌥⌘M)")
                 moreMenu
             }
-            if model.settingsPane == nil {
-                Button { model.toggleInspector() } label: {
-                    Label(model.inspectorVisible ? "Hide Details" : "Show Details",
-                          systemImage: "sidebar.right")
-                }
-                .help(model.inspectorVisible ? "Hide Details (⌥⌘I)" : "Show Details (⌥⌘I)")
-            }
         }
-    }
-
-    private var controlButton: some View {
-        Button {
-            if model.interactionEnabled {
-                model.endHumanControl()
-            } else if !model.permissions.accessibility {
-                model.guidePermission(.accessibility)
-            } else if let id = model.selectedSessionID, model.canvasMode == .session {
-                model.takeControl(for: id)
-            } else {
-                model.beginHumanControl()
-            }
-        } label: {
-            Label(model.interactionEnabled ? "Release Control" : "Take Control",
-                  systemImage: model.interactionEnabled ? "hand.raised.slash" : "cursorarrow.click.2")
-        }
-        .labelStyle(.titleAndIcon)
-        .buttonStyle(.borderedProminent)
-        .tint(model.interactionEnabled ? .orange : .accentColor)
-        // Missing Accessibility keeps the button live: pressing it explains how to fix that.
-        .disabled(!model.controlAvailable && !model.interactionEnabled
-                  && model.permissions.accessibility)
-        .help(controlHelp)
-    }
-
-    private func pauseButton(_ session: SessionInfo) -> some View {
-        let paused = session.inputPaused == true
-        return Button {
-            model.setSessionPaused(session.id, paused: !paused)
-        } label: {
-            Label(paused ? "Resume Agent" : "Pause Agent",
-                  systemImage: paused ? "play.fill" : "pause.fill")
-        }
-        .disabled(!model.canChangeAgentPause)
-        .help(!model.canChangeAgentPause
-              ? "Release control before pausing or resuming the agent"
-              : paused ? "Let the agent continue (⇧⌘P)" : "Stop the agent's input for now (⇧⌘P)")
     }
 
     private var moreMenu: some View {
@@ -941,47 +1042,17 @@ private struct ConsoleToolbar: ToolbarContent {
                         model.setCanvasMode(model.canvasMode == .session ? .display : .session)
                     }
                 }
-                Button(model.miniMonitorVisible ? "Hide Mini Monitor" : "Show Mini Monitor",
-                       systemImage: "pip") {
-                    MiniMonitorController.shared.setVisible(!model.miniMonitorVisible, model: model)
-                }
                 Divider()
                 Button("End Session…", systemImage: "xmark.circle", role: .destructive) {
                     model.request(.destroySession(session.id))
                 }
                 .disabled(model.interactionEnabled)
-            } else {
-                Button(model.miniMonitorVisible ? "Hide Mini Monitor" : "Show Mini Monitor",
-                       systemImage: "pip") {
-                    MiniMonitorController.shared.setVisible(!model.miniMonitorVisible, model: model)
-                }
+                Divider()
             }
-            Divider()
             Button("Reload", systemImage: "arrow.clockwise") { model.refresh() }
         } label: {
             Label("More", systemImage: "ellipsis.circle")
         }
         .help("More actions")
-    }
-
-    private var controlHelp: String {
-        if model.interactionEnabled {
-            return "Hand the session back to the agent. "
-                + "\(ViewerControlPolicy.localExitDescription) always works."
-        }
-        if !model.controlAvailable {
-            if !model.permissions.screenRecording || !model.permissions.accessibility {
-                return "The Viewer needs Screen Recording and Accessibility permission first."
-            }
-            if model.selected?.isSpaceO == false {
-                return "Physical displays are view-only."
-            }
-            if model.selected != nil && !model.controlTargetAvailable {
-                return "Wait for an agent session on this display."
-            }
-            return "Waiting for the live view."
-        }
-        return "Use your own mouse and keyboard in this session. The agent pauses until you "
-            + "release control (⇧⌘I)."
     }
 }

@@ -52,7 +52,7 @@ struct SpaceOViewerApp: App {
                 .frame(minWidth: 820, minHeight: 520)
         }
         .defaultSize(width: 1_280, height: 800)
-        .windowToolbarStyle(.unified)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .commands { viewerCommands }
 
         // SPAO-217. The glance without the window. Menu style so every row is a real menu

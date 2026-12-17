@@ -241,3 +241,33 @@ struct ActivitySparklineView: View {
             : "\(total) agent action\(total == 1 ? "" : "s") in the last minute"
     }
 }
+
+struct StatusLight: View {
+    let color: Color
+
+    var body: some View {
+        Circle().fill(color)
+            .frame(width: 7, height: 7)
+            .padding(3)
+            .background(color.opacity(0.14), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+/// A stable, high-contrast target for taking or releasing control, even in an inactive window.
+struct WorkspaceActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    var releasing = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 15)
+            .frame(height: 34)
+            .background(releasing ? Color(red: 0.75, green: 0.25, blue: 0.04) : ViewerStyle.action,
+                        in: Capsule())
+            .opacity(!enabled ? 0.48 : configuration.isPressed ? 0.75 : 1)
+            .contentShape(Capsule())
+    }
+}

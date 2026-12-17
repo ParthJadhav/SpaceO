@@ -6,6 +6,10 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ## [Unreleased]
 
+- SpaceO Viewer groups requests for help under **Needs you**. Pause or take control beside
+  the task title, switch between shared screens, and open **Details** for session information
+  or activity. The new setup guide and sidebar link directly to agent connections.
+
 - Session listings refresh only the caller's sessions. Other agents' windows, action details,
   titles and handoff notes stay private. Operators can still inspect all sessions.
 - A late release cannot free a reused tile. While a second screen waits for ColorSync, another
