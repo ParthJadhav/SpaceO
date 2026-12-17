@@ -24,6 +24,12 @@ Status definitions:
 
 ## Active milestone
 
+### December 17 release 1.1.0
+
+- In verification — [Viewer redesign and multi-agent fixes](docs/RELEASE_NOTES_1.1.0.md).
+  The [preparation record](docs/validation/2026-12-17-release-1.1.0.md) tracks the release
+  gates and remaining live checks.
+
 ### December 17 multi-agent and display reliability review
 
 - In verification — [issue dispositions, architecture assessment and qualification matrix](docs/validation/2026-12-17-multi-agent.md).

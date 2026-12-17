@@ -28,7 +28,7 @@
 
 ![SpaceO Viewer switching between working, needs-you, and release-note sessions](docs/images/viewer-demo.gif)
 
-*Recorded from the real SpaceO Viewer using synthetic preview sessions and sample screen content.
+*Recorded in an earlier version of SpaceO Viewer using sample sessions.
 [View the still screenshot](docs/images/viewer.png).*
 
 > [!NOTE]
@@ -148,12 +148,10 @@ The current source monitors host health during display use and keeps the most re
 emptied display for up to five minutes of reuse. Run `spaceo doctor --sample-health` to check
 current pressure, swap and ColorSync without creating a session. Explicit `spaceo pool trim --operator` retires idle displays without ending active
 sessions. New display creation is capped at 4/minute, 12/ten minutes and 32/rolling day.
-The 1.0.11 maintenance update stops an occasional swap-in on a long-running Mac from latching
-the display safety circuit, and stops a connected Sidecar iPad from refusing every session
-(#71). Swap-outs, larger swap-in bursts, memory pressure, ColorSync load and creation budgets
-still refuse. It is owner-directed with an explicit qualification exception: the full live
-suite, the computer-use matrix and signed-artifact behavior qualification were not run for it.
-Version 1.0.4 remains unpublished; see the [1.0.11 release notes](docs/RELEASE_NOTES_1.0.11.md).
+
+The [1.1.0 release notes](docs/RELEASE_NOTES_1.1.0.md) cover the new Viewer, multi-agent
+reliability fixes and testing limits. The first attempt on a conflicting monitor layout may
+still shift a display. SpaceO refuses that session even if it can restore the layout.
 
 **Or drive an app yourself from the CLI**
 
