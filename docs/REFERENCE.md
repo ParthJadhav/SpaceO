@@ -147,9 +147,15 @@ socket shares one uid.
 
 A queued socket mutation, claim, create or destroy can return `command_queue_expired` if
 the peer disconnected or admission exceeded 25 seconds (two seconds for a heartbeat).
-Batches check this at initial admission and retain their existing step deadlines. A client-side
-timeout alone leaves execution uncertain. Check the session and observe the target before
-retrying. An operation already underway can finish after a caller disconnects.
+The deadline includes the wait for a socket handler. Once a batch begins, each step checks
+the connection again and retains its own deadline. A disconnect detected after attachment
+but before session setup returns the tile to the pool. An operation already underway can
+finish after a caller disconnects. Check the session and observe the target before retrying.
+
+During display allocation, idle retirement, pool trim or individual display removal, a
+plain heartbeat can renew a lease with a reduced reply. The warning indicates omitted live
+geometry and windows. Use a new observation for targeting. Requests that require fresh
+isolation or geometry evidence still wait for normal admission.
 
 An expired or disappeared controller leaves an abandoned session. After a short grace interval,
 SpaceO can reclaim its resources; “reclaimable” means safe to clean up, not safe for another
@@ -484,9 +490,10 @@ Known boundaries:
 - **Display-stack safeguards.** Creation is fail-closed: a new display is published only
   after it is active, non-overlapping, owns a managed Space separate from the user's active Space,
   and the online/active/main/bounds/mirroring/rotation/mode/refresh state of every physical display
-  is unchanged. Unsafe attachments are invalidated and refused. Empty displays remain available
-  for a 15-second churn debounce, then all are retired; detach waits for both the virtual display
-  to disappear and the physical configuration to return to its baseline. The strict computer-use
+  is unchanged. Unsafe attachments are refused. Unverified cleanup retains the display owner.
+  The newest empty display becomes eligible for removal after five minutes and others after
+  15 seconds. Detach waits for the virtual display to disappear and for the physical
+  configuration to return to its baseline. The strict computer-use
   matrix also checks that every app window is contained, the pool reaches zero displays, and the
   user's online/active/mirrored topology matches before and after the run.
 - **Private API risk.** `dlsym` detects a missing name, not a changed calling convention or

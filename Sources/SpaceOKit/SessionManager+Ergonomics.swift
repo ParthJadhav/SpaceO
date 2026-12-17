@@ -580,8 +580,13 @@ extension SessionManager {
             guard step.steps == nil else { throw SpaceOError.badRequest("steps cannot nest") }
         }
         let initialGate: SessionOperationGate.Lease
-        do { initialGate = try await operationGate.enter(timeout: max(0, deadline.timeIntervalSince(waitRuntime.now()))) }
-        catch is SessionOperationGate.TimedOut { throw SpaceOError.batchQueueTimeout("initial admission; no steps executed") }
+        let batchRemaining = max(0, deadline.timeIntervalSince(waitRuntime.now()))
+        let socketRemaining = try Transport.CommandAdmission.current?.remaining()
+        do { initialGate = try await operationGate.enter(timeout: min(batchRemaining, socketRemaining ?? batchRemaining)) }
+        catch is SessionOperationGate.TimedOut {
+            if let socketRemaining, socketRemaining <= batchRemaining { throw SpaceOError.commandQueueExpired }
+            throw SpaceOError.batchQueueTimeout("initial admission; no steps executed")
+        }
         defer { initialGate.finish() }
         _ = try Transport.CommandAdmission.current?.remaining()
         if isShuttingDown { throw SpaceOError.daemonStopping }
@@ -621,6 +626,7 @@ extension SessionManager {
             } catch let refusal as BatchStepNotExecuted {
                 executed = false
                 response = failureResponse(refusal.underlying, request: step)
+                if response.errorCode == SpaceOError.commandQueueExpired.code { budgetExpired = true }
             } catch is BatchDeadlineExceeded {
                 budgetExpired = true
                 executed = false
@@ -699,6 +705,7 @@ extension SessionManager {
         catch { throw BatchStepNotExecuted(underlying: error) }
         defer { gate.finish() }
         do {
+            try Transport.CommandAdmission.current?.requireConnected()
             if isShuttingDown { throw SpaceOError.daemonStopping }
             let session = try resolveForMutation(step.session, leaseID: step.controllerLeaseID)
             guard session.generation == generation else {

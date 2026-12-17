@@ -212,6 +212,10 @@ final class DoctorReportTests: XCTestCase {
         XCTAssertTrue(report.hasDisplayBlocker)
         XCTAssertTrue(report.render().contains("12/1 (limits 1024/0"))
         XCTAssertTrue(report.render().contains("No repair is needed"))
+        runtime.hostHealth = .init(state: .unknown, reasons: ["host_health_stale"], temporaryRefusal: true)
+        report.daemon = .running(runtime)
+        XCTAssertTrue(report.hasDisplayBlocker)
+        XCTAssertEqual(report.blockers.first?.code, "daemon_host_health")
         report.daemon = .running(Self.runtime())
         XCTAssertFalse(report.hasDisplayBlocker)
         report.displayAdmissionFailure = "display 2 would shift"

@@ -548,9 +548,23 @@ public final class Stage: @unchecked Sendable {
         }
     }
 
-    public var hasOwnSpace: Bool {
-        let mine = Set(spaces)
-        return !mine.isEmpty && !mine.contains(SPOActiveSpace())
+    public var hasOwnSpace: Bool { Self.hasOwnSpace(spaces) }
+
+    private static func hasOwnSpace(_ spaces: [UInt64]) -> Bool {
+        !spaces.isEmpty && !spaces.contains(SPOActiveSpace())
+    }
+
+    /// One inventory observation, never used as an input, capture or placement target.
+    struct InventoryGeometry {
+        let bounds: CGRect
+        let spaces: [UInt64]
+        let hasOwnSpace: Bool
+    }
+
+    var inventoryGeometry: InventoryGeometry {
+        let frame = bounds
+        let observed = spaces
+        return .init(bounds: frame, spaces: observed, hasOwnSpace: Self.hasOwnSpace(observed))
     }
 
     public func contains(_ rect: CGRect) -> Bool {

@@ -19,11 +19,12 @@ The main scaling constraint is the time one agent can hold up unrelated work.
   an exclusive display being released after reassignment. Releasing either stale handle
   now leaves the new reservation intact. A failed immediate removal remains retryable by
   its original handle until reuse.
-- Separate a known idle graph from an unresolved graph. A swap-only refusal while idle
-  needs fresh evidence. Pending mutations, uncertain removal, missed watchdog deadlines
-  and failures with a live display still require containment. A quiet, ownerless daemon
-  stops sampling after 30 seconds of settled evidence. This eliminates two process listings
-  and four launchd queries per subsequent interval until display work resumes.
+- Separate a known idle graph from an unresolved graph. Paging, pressure warnings and
+  stale observations while idle need fresh evidence. Pending mutations, uncertain removal,
+  missed watchdog deadlines and failures with a live display still require containment.
+  An ownerless daemon stops sampling after 30 seconds of settled or temporarily refused
+  observations. This eliminates two process listings and four launchd queries per subsequent
+  interval until display work resumes.
 - A disconnected client can leave queued input behind. Check the socket and a monotonic
   deadline at admission. An effect that already began may complete. This does not provide
   exactly-once delivery, and callers must observe the target before replaying an action.
@@ -59,10 +60,31 @@ maintainers, not acceptance of the proposal.
 ## Deterministic verification
 
 On macOS 27.3 with Swift 6.4.2, `make verify-release` built the optimized executable
-and passed 1,934 XCTest cases, 32 Node tests, installer checks and the MCP smoke test
+and passed 1,944 XCTest cases, 32 Node tests, installer checks and the MCP smoke test
 covering all 35 tools. The regression tests use inert displays, simulated health samples
 and local sockets. They exercise both successful restoration and refusal when the evidence
 changes. They cannot establish how WindowServer will restore a physical monitor.
+
+## Isolated end-to-end follow-up
+
+- `MultiControllerSocketTests` uses a real Unix socket server, manager and private on-disk
+  session store. Display attachment and removal use inert backings. At the previous revision
+  a blocked second attachment caused the two-second socket call to time out. The new test
+  requires a wrong-lease refusal and a valid, durably extended heartbeat before releasing
+  the attachment. It also requires a heartbeat while a trim is stalled.
+- Separate CLI and MCP processes list four sessions on two simulated displays. Twelve more
+  rounds each send four concurrent requests per phase for create, renew, list and destroy.
+  They check title redaction, stable framebuffer reuse, empty durable state after each wave
+  and zero displays after final trim. The clients send no application input. Ten additional
+  consecutive runs passed, covering 120 rounds and 480 session lifecycles in the repeated
+  portion alone.
+- A four-tile observer fixture counts one bounds read in a list and requires the next list
+  to see a changed origin. A disconnect during attachment leaves a reusable screen without
+  a session. A disconnect between batch steps preserves the earlier receipt.
+- Health tests check warning pressure at cold start, idle wake with stale measurements, a
+  stuck worker and critical pressure. Journal tests cover a shorter record, an interrupted
+  operation, loss of the locked path and preservation of recovery budgets. They do not
+  establish power-loss atomicity.
 
 ## Qualification still required
 
@@ -83,7 +105,8 @@ evidence. Neither a successful probe nor a deterministic fixture qualifies this 
    Stop on unverified cleanup. Follow [display recovery](../DISPLAY_SAFETY.md) before
    further display work.
 
-Actual attachment, removal and synchronous app calls still occupy the command path.
+Attachment and removal still serialize input. A plain heartbeat can renew during pool work.
+Synchronous application calls can still delay unrelated commands.
 Measure these separately before introducing two-phase pool reservations or allowing more
 concurrent input. Capture content enumeration and HiDPI footprint also need real profiling.
 No conclusion about throughput, sustained uptime or safe unattended deployment follows from

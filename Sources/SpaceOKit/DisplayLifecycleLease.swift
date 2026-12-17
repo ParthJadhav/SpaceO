@@ -516,10 +516,24 @@ final class DisplayLifecycleLease: @unchecked Sendable {
         statusLock.withLock {
             observedStatus = .init(state: .blocked, reason: "display lifecycle state is being persisted")
         }
-        let data = try JSONEncoder().encode(journal)
+        // Keep the locked inode. A shorter JSON record used to leave a second, stale
+        // suffix if the process exited after pwrite but before ftruncate. Cover the old
+        // extent with legal JSON whitespace in the same bounded write. A short write or
+        // failed sync still blocks admission. This does not assume power-loss atomicity.
+        var data = try JSONEncoder().encode(journal)
+        var info = stat(), named = stat()
+        guard data.count <= 4096, fstat(descriptor, &info) == 0,
+              info.st_size >= 0, info.st_size <= 4096, info.st_nlink == 1,
+              lstat(path, &named) == 0, named.st_dev == info.st_dev, named.st_ino == info.st_ino else {
+            journal.failure = "lifecycle journal identity or size changed"
+            updateStatus()
+            throw refused("lifecycle journal identity or size changed")
+        }
+        if data.count < info.st_size {
+            data.append(Data(repeating: 0x20, count: Int(info.st_size) - data.count))
+        }
         let written = data.withUnsafeBytes { pwrite(descriptor, $0.baseAddress, $0.count, 0) }
-        guard written == data.count, ftruncate(descriptor, off_t(data.count)) == 0,
-              fsync(descriptor) == 0 else {
+        guard written == data.count, fsync(descriptor) == 0 else {
             journal.failure = "could not persist lifecycle state"
             updateStatus()
             throw refused("could not persist lifecycle state")

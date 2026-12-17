@@ -7,7 +7,9 @@ import CoreGraphics
 /// A virtual display costs the WindowServer a full framebuffer to composite, so one display per
 /// agent does not scale. The pool packs `sessionsPerDisplay` sessions onto each display and
 /// can retain an empty display so successive tasks reuse a stable framebuffer.
-public final class DisplayPool {
+/// All mutable occupancy and accounting state, including access to the factory and
+/// retirement hooks, is serialized by the pool lock. Reports copy values under that lock.
+public final class DisplayPool: @unchecked Sendable {
 
     /// A tile reservation. The frame is derived from the stage's live bounds rather than
     /// cached, so it stays correct if the display arrangement shifts underneath us.
@@ -18,8 +20,10 @@ public final class DisplayPool {
         // An index can be reused while a previous controller still holds a copy of its slot.
         fileprivate let reservation = UUID()
 
-        public var frame: CGRect {
-            TileLayout.rect(in: stage.bounds, capacity: capacity, index: index) ?? stage.bounds
+        public var frame: CGRect { frame(in: stage.bounds) }
+
+        func frame(in bounds: CGRect) -> CGRect {
+            TileLayout.rect(in: bounds, capacity: capacity, index: index) ?? bounds
         }
         public var isExclusive: Bool { capacity == 1 }
     }

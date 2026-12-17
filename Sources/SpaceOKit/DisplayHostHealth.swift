@@ -9,7 +9,7 @@ public struct DisplayHostHealthReport: Codable, Sendable, Equatable {
     public var swapinsDelta: UInt64?
     public var swapoutsDelta: UInt64?
     public var unavailableInput: String?
-    /// True only for paging observed while the daemon owns no display or pending mutation.
+    /// Resource refusal or expired evidence on a proven idle graph. No mutation is authorized.
     public var temporaryRefusal: Bool? = nil
 
     /// One independent interval. No lifecycle lease, display IPC, persistent latch or override.
@@ -369,8 +369,9 @@ final class DisplayHostHealth: @unchecked Sendable {
             // captures' helper budgets to the policy's maximum sampling interval.
             lastAttempt = next.uptime
             // Known pressure does not need another five seconds to refuse admission.
-            if next.pressure != 1 { failed = "memory_pressure" }
-            else if let previous {
+            if next.pressure == 4 || (next.pressure == 2 && !graphIsIdle()) {
+                failed = "memory_pressure"
+            } else if let previous {
                 do {
                     let assessment = try DisplayHostHealthSample.assess(previous, next)
                     current = assessment
@@ -380,7 +381,9 @@ final class DisplayHostHealth: @unchecked Sendable {
                        settlingAfter.map({ previous.uptime > $0 && next.uptime > $0 }) ?? true {
                         consecutiveSettledSamples = min(2, consecutiveSettledSamples + 1)
                     } else { consecutiveSettledSamples = 0 }
-                    if assessment.reasons == ["swap_activity"], graphIsIdle() {
+                    if assessment.state == .blocked,
+                       assessment.reasons.allSatisfy({ $0 == "swap_activity" || $0 == "memory_pressure" }),
+                       graphIsIdle() {
                         // Still refuse this interval. Keep sampling only when ownership and
                         // the journal prove the graph is idle. No stored failure is cleared.
                         current.temporaryRefusal = true
@@ -394,13 +397,22 @@ final class DisplayHostHealth: @unchecked Sendable {
                     current.unavailableInput = error.reason
                     failed = "host_health_unknown"
                 } catch { failed = "host_health_unknown" }
+            } else if next.pressure == 2 {
+                // A warning at cold start still refuses immediately. Both ends of the
+                // next two qualifying intervals must be back at normal pressure.
+                current = .init(state: .blocked, reasons: ["memory_pressure"],
+                                memoryPressure: next.pressure, temporaryRefusal: true)
+                reportedAt = next.uptime
+                consecutiveSettledSamples = 0
+                finishInitialDecision()
             }
             self.previous = next
             if failed != nil { current.memoryPressure = next.pressure }
-            // Stop the six helper launches per interval after a quiet, ownerless tail.
+            // Stop the six helper launches per interval after a bounded ownerless tail.
             // This runs only after a completed observation. A stuck worker, hard refusal,
             // pending mutation/live case or outstanding waiter can never be reset here.
-            if failed == nil, settledLocked(), reconfigurationWaiters.isEmpty, graphIsIdle() {
+            if failed == nil, settledLocked() || current.temporaryRefusal == true,
+               reconfigurationWaiters.isEmpty, graphIsIdle() {
                 if let idleSince, next.uptime - idleSince >= 30 {
                     timer?.cancel()
                     timer = nil
@@ -488,8 +500,21 @@ final class DisplayHostHealth: @unchecked Sendable {
             // A producer may publish a newer observation while a reader waits for this lock.
             // Read the clock with the state so that contention is not mistaken for reversal.
             let time = now()
-            return !time.isFinite || (inFlightSince.map { time < $0 || time - $0 > 3 } ?? false)
-                || (reportedAt.map { time < $0 || time - $0 > 10 } ?? false)
+            guard time.isFinite,
+                  !(inFlightSince.map { time < $0 || time - $0 > 3 } ?? false) else { return true }
+            guard let observed = reportedAt ?? previous?.uptime else { return false }
+            guard time >= observed else { return true }
+            guard time - observed > 10 else { return false }
+            // An idle machine can wake after the observation window. Discard the old
+            // baseline. A stuck worker, a live owner or an unresolved marker still trips.
+            guard !latched, graphIsIdle() else { return true }
+            reportedAt = nil
+            previous = nil
+            idleSince = nil
+            consecutiveSettledSamples = 0
+            current = .init(state: .unknown, reasons: ["host_health_stale"], temporaryRefusal: true)
+            signalReconfigurationWaiters()
+            return false
         }
         if expired { fail("host_health_stale_or_timed_out") }
     }

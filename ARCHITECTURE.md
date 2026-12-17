@@ -38,6 +38,11 @@ the contention tests and the limits that still need hardware evidence. The daemo
 commands that can affect shared host state. When a second attachment needs ColorSync to settle,
 the requesting command releases the gate between readiness checks. It rechecks capacity,
 ownership and shutdown before committing. Actual graph mutations still run serially.
+During allocation, idle retirement, trim and individual display removal, the command keeps
+the gate while a worker operates on the locked pool. The manager can then handle a plain
+heartbeat using controller metadata and the last durable placement. It checks the lease,
+expiry, teardown and health before renewal. Input, capture and shutdown stay behind the gate.
+A teardown completing on another worker waits for the pool worker before it releases a slot.
 
 ```
   spaceo (CLI)                     SpaceO Viewer (VM-style console app)

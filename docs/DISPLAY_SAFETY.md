@@ -103,12 +103,15 @@ graph, how long a caller waits, and what happens when a change cannot be verifie
   at most 1,024 swap-in pages in the interval, and combined ColorSync CPU below 50%. Swap-ins
   alone read back pages swapped out earlier; a long-running Mac with old swap does this
   occasionally at normal pressure (#64, #71), so a small number is not refused. These are conservative admission thresholds, not macOS
-  diagnostic criteria. A swap-only failure with a ready, acquired journal, no pending work
-  and no owned or deferred display refuses with `hostHealth.temporaryRefusal`. Sampling
-  continues and attachment needs two new quiet intervals. An unresolved marker, a display
-  owner, pressure, missing evidence or ColorSync overload retains the hard failure policy.
-  Existing latches never clear automatically. After 30 seconds of settled samples with an
-  idle graph and no reconfiguration waiters, the normal sampler stops. The next creation
+  diagnostic criteria. A verified idle graph requires a ready, acquired journal, no pending
+  work and no owned or deferred display. Only then can paging or warning-level pressure
+  (level 2) refuse temporarily. Expired idle observations are discarded and reported as
+  unknown with `hostHealth.temporaryRefusal`. Attachment needs two whole quiet intervals
+  with normal pressure at both endpoints. Critical pressure, a stuck sampler, unreadable
+  counters, clock reversal and ColorSync overload still latch, even while idle. The hard
+  failure policy also applies with an unresolved marker or a display owner.
+  Existing latches never clear automatically. After 30 seconds of settled or temporarily
+  refused samples with an idle graph and no reconfiguration waiters, the sampler stops. The next creation
   requires fresh evidence. The independent `spaceo doctor --sample-health` preview never
   acquires the lease and cannot authorize a mutation.
   Earlier WindowServer diagnostic reports are not an input: by owner
@@ -253,7 +256,10 @@ system preferences are erased.
 The per-user journal is `~/Library/Application Support/SpaceO/display-safety.json`. A corrupt or
 non-private journal fails closed. There is intentionally no automatic reset, expiry of failures,
 or retry loop. Do not unlink it while any SpaceO owner is running or suspended: replacing a locked
-file would defeat cross-process exclusion.
+file would defeat cross-process exclusion. Writes check the locked file against the path
+and pad shorter JSON with spaces in a single bounded write. This closes the gap between
+writing and truncating. Short writes or failed syncs still refuse admission. A torn disk
+write can still require inspection.
 
 An idle `host health: host_health_unknown`, `host health: memory_pressure` or
 `host health: swap_activity` latch can be recovered after the underlying condition resolves.

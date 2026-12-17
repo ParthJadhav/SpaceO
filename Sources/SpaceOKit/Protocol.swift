@@ -384,7 +384,14 @@ public struct SessionInfo: Codable, Sendable {
     /// whenever the session's latest refresh failed.
     public init(_ session: AgentSession, includeLiveGeometry: Bool = true, lastKnownWindows: Bool = false,
                 redactingContent: Bool = false) {
-        let bounds = includeLiveGeometry ? session.frame : .zero
+        self.init(session, geometry: includeLiveGeometry ? session.stage.inventoryGeometry : nil,
+                  lastKnownWindows: lastKnownWindows, redactingContent: redactingContent)
+    }
+
+    init(_ session: AgentSession, geometry: Stage.InventoryGeometry?,
+         lastKnownWindows: Bool = false, redactingContent: Bool = false) {
+        let includeLiveGeometry = geometry != nil
+        let bounds = geometry.map { session.slot.frame(in: $0.bounds) } ?? .zero
         let controller = session.controllerSnapshot()
         self.id = session.id
         self.generation = session.generation
@@ -401,8 +408,8 @@ public struct SessionInfo: Codable, Sendable {
         self.tileIndex = session.slot.index
         self.tileCapacity = session.slot.capacity
         self.exclusiveDisplay = session.hasExclusiveDisplay
-        self.spaces = includeLiveGeometry ? session.stage.spaces : []
-        self.hasOwnSpace = includeLiveGeometry && session.stage.hasOwnSpace
+        self.spaces = geometry?.spaces ?? []
+        self.hasOwnSpace = geometry?.hasOwnSpace ?? false
         self.apps = redactingContent ? [] : session.apps.map(AppInfo.init)
         let unverified = lastKnownWindows || session.windowRefreshFailure != nil
         self.windows = includeLiveGeometry && !redactingContent

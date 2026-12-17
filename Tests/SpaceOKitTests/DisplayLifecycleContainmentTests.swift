@@ -70,6 +70,30 @@ final class DisplayLifecycleContainmentTests: XCTestCase {
         }
     }
 
+    func testObserverSamplesSharedBoundsOncePerListingAndRefreshesNextTime() async throws {
+        let backing = Backing()
+        let stage = Stage(testingBacking: backing, onlineDisplayIDs: { [] })
+        let pool = DisplayPool(sessionsPerDisplay: 4, stageFactory: { _, _, _, _ in stage })
+        let manager = SessionManager(pool: pool, runJanitor: false,
+                                     sessionFactory: { AgentSession(id: $0, slot: $1) })
+        for i in 0..<4 {
+            let created = await manager.handle(TestController.createRequest(session: "tile-\(i)"))
+            XCTAssertTrue(created.ok)
+        }
+        var reads = 0
+        backing.gateReads { reads += 1 }
+        let first = await manager.handle(Request(cmd: "session.list"))
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(first.sessions?.count, 4)
+        XCTAssertEqual(Set(first.sessions?.map { "\($0.x),\($0.y)" } ?? []).count, 4)
+        backing.bounds = CGRect(x: 4000, y: 0, width: 1280, height: 800)
+        let second = await manager.handle(Request(cmd: "session.list"))
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(second.sessions?.map(\.x).min(), 4000)
+        backing.gateReads(nil)
+        _ = try await manager.destroyAll(quitApps: true)
+    }
+
     func testBlockedInventoryReturnsFalseAndNoRetryRuns() {
         let unblock = DispatchSemaphore(value: 0)
         let completed = expectation(description: "late inventory returned")
@@ -559,6 +583,40 @@ final class DisplayLifecycleContainmentTests: XCTestCase {
             XCTAssertThrowsError(try other.begin(creation: true, now: now))
             try other.begin(creation: true, now: now.addingTimeInterval(60))
             try other.finish()
+        }
+    }
+
+    func testShorterJournalRecordCoversOldExtentWithoutReplacingTheLock() throws {
+        try withJournal { path in
+            var owner: DisplayLifecycleLease? = DisplayLifecycleLease(path: path, testingOverride: false)
+            try owner!.acquire()
+            try owner!.beginLiveTest()
+            let url = URL(fileURLWithPath: path)
+            let old = try Data(contentsOf: url)
+            XCTAssertEqual(DisplayLifecycleLease.status(path: path).state, .blocked)
+            try owner!.finishLiveTest()
+            let new = try Data(contentsOf: url)
+            XCTAssertEqual(new.count, old.count)
+            XCTAssertEqual(new.last, 0x20)
+            XCTAssertEqual(DisplayLifecycleLease.status(path: path).state, .ready)
+            let other = DisplayLifecycleLease(path: path)
+            XCTAssertThrowsError(try other.acquire())
+            owner = nil
+            try other.acquire()
+            try other.begin(creation: false)
+            XCTAssertEqual(DisplayLifecycleLease.status(path: path).state, .blocked)
+        }
+    }
+
+    func testDisplacedJournalCannotAuthorizeAnAttachment() throws {
+        try withJournal { path in
+            let owner = DisplayLifecycleLease(path: path)
+            try owner.acquire()
+            try FileManager.default.moveItem(atPath: path, toPath: path + ".old")
+            try Data().write(to: URL(fileURLWithPath: path))
+            XCTAssertThrowsError(try owner.begin(creation: true))
+            XCTAssertEqual(owner.cachedStatus?.state, .blocked)
+            XCTAssertThrowsError(try owner.begin(creation: true))
         }
     }
 

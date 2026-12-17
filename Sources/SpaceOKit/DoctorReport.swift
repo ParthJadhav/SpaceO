@@ -88,7 +88,7 @@ public struct DoctorReport: Sendable {
 
     public var hasDisplayBlocker: Bool {
         effectiveDisplaySafety?.allowsCreation == false || displayAdmissionFailure != nil
-            || runtime?.hostHealth?.state == .blocked
+            || runtime?.hostHealth?.state == .blocked || runtime?.hostHealth?.temporaryRefusal == true
             || hostHealthPreview.map { $0.state != .ready } == true
     }
 
@@ -374,7 +374,7 @@ public struct DoctorReport: Sendable {
                 next: (safety.reason.map { DisplayLifecycleLease.isRecoverableHostHealthFailure($0) } == true
                     ? "Stop all SpaceO owners (including Viewer and launchd) and inspect docs/DISPLAY_SAFETY.md, then run `spaceo safety clear-host-health --operator`. Recovery refuses unless no owner or SpaceO display remains and host observations pass."
                     : "Stop display work and inspect docs/DISPLAY_SAFETY.md; restarting does not reset the safety latch."))]
-        } else if let health = runtime?.hostHealth, health.state == .blocked {
+        } else if let health = runtime?.hostHealth, health.state == .blocked || health.temporaryRefusal == true {
             safetyBlockers.append(Blocker(code: "daemon_host_health",
                 sentence: "Daemon refused display work (\(health.reasons.joined(separator: ", "))).",
                 next: health.temporaryRefusal == true ? "Wait for two quiet intervals and retry. No repair is needed."
