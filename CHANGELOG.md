@@ -6,6 +6,13 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A burst of reads from swap on a Mac with normal memory pressure could leave an empty
+  screen attached and prevent SpaceO from quitting. With a verified screen and no swap-outs,
+  SpaceO pauses work until two quiet intervals pass. Idle cleanup then resumes. This change
+  preserves existing safety blocks and the checks before every display change.
+
 ## [1.1.0] - 2026-12-17
 
 ### Added
