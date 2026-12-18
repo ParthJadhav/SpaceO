@@ -219,16 +219,19 @@ struct ViewerActionFailure: Equatable, Identifiable, Sendable {
 
     let id: UUID
     let title: String
-    /// The daemon's own words.
+    /// The reason in one short line (`ViewerErrorText`).
     let detail: String
+    /// The daemon's own words, bounded: shown on hover, never in the card.
+    let daemonText: String
     let subject: Subject
     let occurredAt: Date
 
-    init(id: UUID = UUID(), title: String, detail: String, subject: Subject = .other,
-         occurredAt: Date = Date()) {
+    init(id: UUID = UUID(), title: String, detail: String, daemonText: String? = nil,
+         subject: Subject = .other, occurredAt: Date = Date()) {
         self.id = id
         self.title = title
         self.detail = String(detail.prefix(Self.maximumDetailLength))
+        self.daemonText = String((daemonText ?? detail).prefix(Self.maximumDetailLength))
         self.subject = subject
         self.occurredAt = occurredAt
     }
@@ -443,7 +446,7 @@ struct ViewerRecoveryEnvironment: Sendable {
 }
 
 /// The steps themselves, off the main actor. Every wait is bounded and every step that fails
-/// reports the helper's or the daemon's own words.
+/// reports the helper's or the daemon's reason, shortened to a line.
 struct ViewerDaemonRecovery: Sendable {
     static let terminationGrace: TimeInterval = 10
     /// How far the daemon's reported start may sit from the kernel's before the pid is treated
@@ -471,7 +474,7 @@ struct ViewerDaemonRecovery: Sendable {
                 // Ending the process is the remedy for one case only: an owner that cannot
                 // retire the displays it still holds.
                 return .refused(
-                    "SpaceO wouldn't stop: \(ViewerDisplaySafety.concise(stop.summary))",
+                    "SpaceO wouldn't stop: \(ViewerErrorText.clause(stop.summary))",
                     canEndProcess: condition.pid != nil && condition.virtualDisplays > 0)
             }
             return clearAndStart(condition)
@@ -531,7 +534,7 @@ struct ViewerDaemonRecovery: Sendable {
                 progress("Clearing the block…")
                 let clear = environment.runHelper(
                     ["safety", "clear-host-health", "--operator", "--json"])
-                if !clear.succeeded { uncleared = clear.summary }
+                if !clear.succeeded { uncleared = ViewerErrorText.clause(clear.summary) }
             }
         }
         progress("Starting SpaceO…")
@@ -550,7 +553,9 @@ struct ViewerDaemonRecovery: Sendable {
         }
         let restart = environment.runHelper(arguments)
         guard restart.succeeded else {
-            return .refused("SpaceO didn't restart: \(restart.summary)", canEndProcess: false)
+            return .refused(
+                "SpaceO didn't restart: \(ViewerErrorText.clause(restart.summary))",
+                canEndProcess: false)
         }
         guard var running = environment.daemonStatus() else {
             return .failed("SpaceO started but isn't answering yet.")

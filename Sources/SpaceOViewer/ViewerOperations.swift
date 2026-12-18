@@ -141,8 +141,16 @@ enum ViewerScreenshotResult: Equatable, Sendable {
 
     var message: String {
         switch self {
-        case let .saved(url): "Screenshot saved to \(url.path)"
-        case let .failed(reason): "Screenshot failed: \(reason)"
+        case .saved: "Screenshot saved."
+        case let .failed(reason): "Screenshot failed. \(reason)"
+        }
+    }
+
+    /// The part the title does not already say, for the activity list.
+    var detail: String {
+        switch self {
+        case let .saved(url): url.lastPathComponent
+        case let .failed(reason): reason
         }
     }
 }

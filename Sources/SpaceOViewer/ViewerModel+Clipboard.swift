@@ -220,18 +220,16 @@ extension ViewerModel {
                 case let .failed(error):
                     self.recordControlPlaneActionFailure(
                         "Paste failed", error: error, sessionID: sessionID)
-                case let .pastedButNotRestored(error):
+                case .pastedButNotRestored:
                     self.recordControlPlaneActionFailure(
-                        "Pasted text may stay in the session clipboard",
-                        error: SpaceOError.badRequest(
-                            "The agent may be able to read it (\(error.localizedDescription))."),
+                        "Pasted text is still on the session clipboard",
+                        reason: "The agent may be able to read it.",
                         sessionID: sessionID)
-                case let .failedAndNotRestored(pasteError, restoreError):
+                case let .failedAndNotRestored(pasteError, _):
                     self.recordControlPlaneActionFailure(
                         "Paste failed",
-                        error: SpaceOError.badRequest(
-                            "\(pasteError.localizedDescription). The agent may be able to read the "
-                                + "text (\(restoreError.localizedDescription))."),
+                        reason: ViewerErrorText.brief(pasteError)
+                            + " The agent may be able to read the text.",
                         sessionID: sessionID)
                 }
             }

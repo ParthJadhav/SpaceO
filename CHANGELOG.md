@@ -6,6 +6,13 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ## [Unreleased]
 
+### Changed
+
+- SpaceO Viewer no longer shows errors as the command line words them. A stopped SpaceO no
+  longer lists its socket path and the commands to start it under **Start SpaceO**. Refused
+  actions, notes, activity entries, the recovery sheet and sessions left behind each show
+  one short line. The full text stays in the SpaceO log.
+
 ## [1.1.1] - 2026-12-18
 
 Version 1.1.0 was tagged but not published. Its changes first ship in 1.1.1.

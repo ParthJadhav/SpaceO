@@ -389,10 +389,7 @@ final class ViewerControlPlaneTests: XCTestCase {
         model.beginHumanControl()
         try await waitUntil { model.events.contains { $0.title == "Control unavailable" } }
         XCTAssertFalse(model.interactionEnabled)
-        XCTAssertTrue(model.actionFailure?.detail.contains("takeover refused") == true)
-        XCTAssertTrue(model.actionFailure?.detail.contains("agent-a") == true)
-        XCTAssertTrue(model.actionFailure?.detail.contains("resume refused") == true)
-        XCTAssertTrue(model.actionFailure?.detail.contains("Resume") == true)
+        XCTAssertEqual(model.actionFailure?.detail, "Takeover refused. Still paused: agent-a.")
         XCTAssertEqual(recorder.requests.filter { $0.cmd == "session.control" }.count, 3)
     }
 
@@ -620,12 +617,14 @@ final class ViewerControlPlaneTests: XCTestCase {
         let url = URL(fileURLWithPath: "/tmp/spaceo-test.png")
         let saved = ViewerScreenshotResult.saved(url)
         XCTAssertFalse(saved.isFailure)
-        XCTAssertTrue(saved.message.contains(url.path),
-                      "a saved screenshot has to name the file the user is looking for")
+        XCTAssertEqual(saved.message, "Screenshot saved.")
+        XCTAssertEqual(saved.detail, "spaceo-test.png",
+                       "a saved screenshot has to name the file the user is looking for")
 
         let failed = ViewerScreenshotResult.failed("display is not shareable")
         XCTAssertTrue(failed.isFailure)
         XCTAssertTrue(failed.message.contains("display is not shareable"))
+        XCTAssertEqual(failed.detail, "display is not shareable")
     }
 
     func testScreenshotResultIsDismissible() {

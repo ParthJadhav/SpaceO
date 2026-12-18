@@ -244,7 +244,7 @@ final class ViewerClipboardTests: XCTestCase {
         try await waitUntil { model.events.contains { $0.title == "Paste failed" } }
         let sets = recorder.requests.filter { $0.cmd == "clipboard.set" }.map(\.text)
         XCTAssertEqual(sets, ["secret", ""], "restored to empty even though the key press failed")
-        XCTAssertTrue(model.actionFailure?.detail.contains("no focused element") == true)
+        XCTAssertEqual(model.actionFailure?.detail, "No focused element.")
     }
 
     func testAPasteIsNotStagedWhenTheBrokerCannotBeReadFirst() async throws {

@@ -85,7 +85,7 @@ final class DisplayStream: ViewerDisplayStreaming, @unchecked Sendable {
                     false, onScreenWindowsOnly: false)
             } catch {
                 throw SpaceOError.captureFailed(
-                    "could not enumerate shareable content: \(error.localizedDescription)")
+                    "macOS didn't list the display (\(error.localizedDescription))")
             }
             try Task.checkCancellation()
             guard let display = content.displays.first(where: {

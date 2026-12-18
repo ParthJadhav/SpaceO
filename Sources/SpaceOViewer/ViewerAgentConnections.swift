@@ -68,7 +68,11 @@ final class ViewerAgentConnections {
                 self.states = detected
                 switch result {
                 case let .success(message): self.messages[client] = (message, false)
-                case let .failure(error): self.messages[client] = (error.localizedDescription, true)
+                case let .failure(error):
+                    // A registration error is already the Viewer's own sentence, and may carry
+                    // the command to run; anything else is shortened.
+                    let own = (error as? RegistrationError)?.errorDescription
+                    self.messages[client] = (own ?? ViewerErrorText.brief(error), true)
                 }
             }
         }
@@ -184,8 +188,8 @@ final class ViewerAgentConnections {
             switch self {
             case let .claudeNotFound(command):
                 "`claude` not found. Run: \(command)"
-            case let .commandFailed(command, status):
-                "`\(command)` exited with status \(status)."
+            case let .commandFailed(_, status):
+                "`claude` exited with status \(status)."
             case .noConfigLocation:
                 "No configuration file to write."
             }
