@@ -195,7 +195,7 @@ extension ViewerRecoveryEnvironment {
     private static func runBundledHelper(_ arguments: [String]) -> ViewerHelperResult {
         guard let executable = ViewerDaemonExecutable.resolve() else {
             return ViewerHelperResult(
-                exitStatus: 127, output: "The SpaceO helper is not available in this build.")
+                exitStatus: 127, output: "This build has no SpaceO helper.")
         }
         // A drain legitimately waits for agents; everything else answers within two minutes.
         let waitsForSessions = arguments.contains("--timeout")

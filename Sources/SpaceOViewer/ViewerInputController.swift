@@ -442,7 +442,7 @@ final class ViewerInputController: @unchecked Sendable {
                 if phase == .up || now &- lastMoveUptime >= 8_000_000 {
                     lastMoveUptime = now
                     if !moveWindow(drag, drag.origin(for: point, within: display.bounds)) {
-                        note("that window can't be moved", warning: true)
+                        note("That window can't be moved.", warning: true)
                     }
                 }
             }
@@ -486,7 +486,7 @@ final class ViewerInputController: @unchecked Sendable {
             target = hitTest(at: global)
         }
         guard let target else {
-            if phase == .down { note("nothing to click there") }
+            if phase == .down { note("Nothing to click there.") }
             return
         }
 
@@ -553,7 +553,7 @@ final class ViewerInputController: @unchecked Sendable {
                 dragTarget = nil
                 restorePointerRoute()
             }
-            note(error.localizedDescription, warning: true)
+            note(ViewerErrorText.brief(error), warning: true)
         }
     }
 
@@ -586,7 +586,7 @@ final class ViewerInputController: @unchecked Sendable {
             try InputRouter.endPointerInputChecked(userRoute)
             recoveryVerified = true
         } catch {
-            note(error.localizedDescription, warning: true)
+            note(ViewerErrorText.brief(error), warning: true)
         }
     }
 
@@ -604,7 +604,7 @@ final class ViewerInputController: @unchecked Sendable {
                 try postKeyEvent(CGKeyCode(keyCode), flags, false, characters, held.pid)
                 heldKeys.removeValue(forKey: keyCode)
             } catch {
-                note(error.localizedDescription, warning: true)
+                note(ViewerErrorText.brief(error), warning: true)
             }
             return
         }
@@ -619,7 +619,7 @@ final class ViewerInputController: @unchecked Sendable {
         }
         let target = keyTarget ?? frontWindowProvider(display.bounds)
         guard let target else {
-            if down { note("click a window first") }
+            if down { note("Click a window first.") }
             return
         }
 
@@ -629,7 +629,7 @@ final class ViewerInputController: @unchecked Sendable {
                 do {
                     try postKeyEvent(CGKeyCode(keyCode), flags, down, characters, held.pid)
                 } catch {
-                    note(error.localizedDescription, warning: true)
+                    note(ViewerErrorText.brief(error), warning: true)
                 }
                 return
             }
@@ -649,7 +649,7 @@ final class ViewerInputController: @unchecked Sendable {
                                             characters: characters, pid: target.pid)
             }
         } catch {
-            note(error.localizedDescription, warning: true)
+            note(ViewerErrorText.brief(error), warning: true)
         }
     }
 
@@ -713,8 +713,7 @@ final class ViewerInputController: @unchecked Sendable {
             try postKeyEvent(CGKeyCode(held.keyCode), held.flags, false,
                              held.characters, held.pid)
         } catch {
-            note("could not release remote key \(held.keyCode): "
-                 + error.localizedDescription, warning: true)
+            note("A key may still be held in the session.", warning: true)
         }
     }
 
@@ -734,8 +733,7 @@ final class ViewerInputController: @unchecked Sendable {
             do {
                 try postPointerEvent(.up, held.button, held.point, held.target, 1, nil)
             } catch {
-                note("could not release the remote \(held.button.rawValue) mouse button: "
-                     + error.localizedDescription, warning: true)
+                note("A mouse button may still be held in the session.", warning: true)
             }
         }
     }
@@ -755,7 +753,7 @@ final class ViewerInputController: @unchecked Sendable {
             // recovery remains a visible warning rather than being silently swallowed.
             InputRouter.endPointerInput(route)
             let warning = InputNote(
-                text: "Pointer input stopped: \(error.localizedDescription)",
+                text: "Pointer input stopped.",
                 isWarning: true
             )
             DispatchQueue.main.async { [weak self] in self?.onNote?(warning) }
