@@ -1961,7 +1961,7 @@ final class ViewerModel {
         sessionID: String? = nil,
         subject: ViewerActionFailure.Subject? = nil
     ) {
-                daemonError = error.localizedDescription
+        daemonError = error.localizedDescription
         // The card above the window carries the refusal; a second copy in the canvas bar
         // only repeated the daemon's words under it.
         actionFailure = ViewerActionFailure(

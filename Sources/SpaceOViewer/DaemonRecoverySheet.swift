@@ -29,15 +29,19 @@ struct DaemonRecoverySheet: View {
         }
     }
 
-        private func header(_ condition: ViewerDaemonCondition) -> some View {
+    private func header(_ condition: ViewerDaemonCondition) -> some View {
+        // A restarted daemon reports nothing until it reads the journal, so a block the
+        // recovery found still on disk outranks the daemon's silence.
+        var blocked = condition.safety.isBlocked
+        if case .stillBlocked = model.recovery.outcome { blocked = true }
         let healthy = !condition.needsRecovery
         return HStack(alignment: .center, spacing: 14) {
-            Image(systemName: condition.safety.isBlocked ? "exclamationmark.shield.fill"
+            Image(systemName: blocked ? "exclamationmark.shield.fill"
                   : healthy ? "checkmark" : "arrow.triangle.2.circlepath")
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 52, height: 52)
-                .background((condition.safety.isBlocked ? Color.orange
+                .background((blocked ? Color.orange
                              : healthy ? Color.green : Color.blue).gradient,
                             in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                 .accessibilityHidden(true)
@@ -112,7 +116,7 @@ struct DaemonRecoverySheet: View {
                     }
                 }
             }
-                // A recovery that worked is already the sheet's title and its Version row.
+        // A recovery that worked is already the sheet's title and its Version row.
         case let .finished(outcome) where outcome.isSuccess && !condition.needsRecovery:
             EmptyView()
         case let .finished(outcome):
@@ -127,7 +131,7 @@ struct DaemonRecoverySheet: View {
                           ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(outcome.isSuccess ? .green : .orange)
                 }
-                if recovery.canEndProcess {
+                if recovery.canEndProcess(daemon: condition.instanceID) {
                     endProcessExplanation
                 } else if case .stillBlocked = outcome {
                     manualRecovery
@@ -188,7 +192,7 @@ struct DaemonRecoverySheet: View {
                 model.dismissRecovery()
             }
             .keyboardShortcut(recovery.outcome?.isSuccess == true ? .defaultAction : .cancelAction)
-            if recovery.canEndProcess {
+            if recovery.canEndProcess(daemon: condition.instanceID) {
                 Button("End SpaceO…", role: .destructive) { confirmsEndProcess = true }
                     .disabled(!model.endProcessBlockers.isEmpty)
             } else if recovery.outcome?.isSuccess != true, condition.needsRecovery {

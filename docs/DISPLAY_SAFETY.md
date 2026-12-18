@@ -331,8 +331,17 @@ keeps every requirement above. A connected MCP client can start a daemon during 
 supervised daemon is restarted by launchd before it; the Viewer then reports the retained
 latch and the command to run. The Viewer never clears another failure class.
 
+A daemon that has just started reports no `displaySafety` until it first reads the journal.
+After a restart the Viewer therefore reads the journal itself, read-only and without the
+lease, until the daemon reports a state. It reports recovery only when that read is `ready`,
+or, after a block, not `unknown`. It also compares the daemon's version with its own: a
+supervised daemon that launchd restarted from an older installed `spaceo` is reported as not
+updated.
+
 A blocked daemon that still owns a display refuses to stop. Only then does the Viewer offer
-**End SpaceO**, which is the operator termination described above and not a watchdog. It
+**End SpaceO**, which is the operator termination described above and not a watchdog. The
+offer belongs to the daemon instance that refused; a daemon that replaced it is not offered
+until it has refused a stop itself. It
 requires a second confirmation that names what macOS will do to the displays and to any
 running session. It also requires a process the Viewer can identify exactly (pid, kernel
 start time matching the daemon's report, executable name) and a fresh read-only health

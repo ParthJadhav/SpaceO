@@ -170,7 +170,7 @@ enum ViewerPreview {
             model.presentRecovery()
             model.recovery.finish(.refused(
                 "SpaceO wouldn't stop: " + ViewerDisplaySafety.concise(stoppedReason),
-                canEndProcess: true))
+                canEndProcess: true), daemon: daemonInstance)
         case .miniMonitor:
             model.selectSession("lisbon")
             MiniMonitorController.shared.setVisible(true, model: model)

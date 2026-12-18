@@ -241,6 +241,11 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         var exitsOnlyOnKill = false
         var displaysOnline = [1, 1, 0]
         var statusAfter: DaemonRuntimeInfo?
+        /// What the daemon answers once the journal has been read, when that differs.
+        var statusAfterJournalRead: DaemonRuntimeInfo?
+        /// What the journal file holds; the last entry repeats.
+        var journal = [DisplaySafetyStatus(state: .ready)]
+        private var journalReads = 0
 
         var calls: [String] { lock.withLock { recorded } }
         private func record(_ call: String) { lock.withLock { recorded.append(call) } }
@@ -268,7 +273,17 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
                 spaceODisplaysOnline: { [self] in
                     lock.withLock { displaysOnline.isEmpty ? 0 : displaysOnline.removeFirst() }
                 },
-                daemonStatus: { [self] in statusAfter },
+                daemonStatus: { [self] in
+                    lock.withLock { journalReads > 0 ? statusAfterJournalRead ?? statusAfter
+                        : statusAfter }
+                },
+                journalSafety: { [self] in
+                    lock.withLock {
+                        recorded.append("journal")
+                        journalReads += 1
+                        return journal.count > 1 ? journal.removeFirst() : journal[0]
+                    }
+                },
                 sleep: { _ in })
         }
     }
@@ -294,7 +309,7 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         XCTAssertEqual(outcome,
                        .recovered("SpaceO 1.1.0 is running."))
         XCTAssertEqual(recorder.calls,
-                       ["helper daemon restart --operator --json --timeout 900"],
+                       ["helper daemon restart --operator --json --timeout 900", "journal"],
                        "a drain waits for the running sessions; nothing is stopped or signalled")
     }
 
@@ -333,6 +348,7 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
             "helper daemon stop --operator --json",
             "helper safety clear-host-health --operator --json",
             "helper daemon restart --operator --json",
+            "journal",
         ])
         XCTAssertEqual(lines().last, "Starting SpaceO…")
     }
@@ -350,6 +366,7 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
             "signal 9",
             "helper safety clear-host-health --operator --json",
             "helper daemon restart --operator --json",
+            "journal",
         ])
     }
 
@@ -433,6 +450,114 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         XCTAssertFalse(recorder.calls.contains { $0.contains("clear-host-health") })
     }
 
+    func testAFreshDaemonsSilenceDoesNotHideALatchLaunchdLeftOnDisk() {
+        let recorder = RecordingEnvironment()
+        recorder.statusAfter = daemon(supervised: true)
+        recorder.journal = [DisplaySafetyStatus(state: .blocked, reason: Self.latchReason)]
+        let (recovery, _) = run(recorder)
+        var supervised = condition(latched(version: "1.1.0"))
+        supervised.supervisedByLaunchd = true
+        let outcome = recovery.endProcess(supervised)
+        XCTAssertEqual(outcome, .stillBlocked(
+            "SpaceO 1.1.0 still blocks display changes (Heavy memory swapping). "
+                + "Couldn't clear it: launchd restarted SpaceO first"))
+    }
+
+    func testAFreshDaemonsSilenceDoesNotHideAClearThatWasRefused() {
+        let recorder = RecordingEnvironment()
+        recorder.helperResults["safety clear-host-health"] = ViewerHelperResult(
+            exitStatus: 1, output: #"{"ok":false,"error":"host health refused: memory_pressure"}"#)
+        recorder.statusAfter = daemon()
+        recorder.journal = [DisplaySafetyStatus(state: .blocked, reason: Self.latchReason)]
+        let (recovery, _) = run(recorder)
+        let outcome = recovery.restart(condition(latched(version: "1.1.0"), displays: 0))
+        guard case let .stillBlocked(message) = outcome else {
+            return XCTFail("the journal is still latched: \(outcome)")
+        }
+        XCTAssertTrue(message.contains("Couldn't clear it: host health refused: "
+            + "memory_pressure"), message)
+    }
+
+    func testAFreshDaemonsSilenceDoesNotHideAFaultTheViewerCannotClear() {
+        let recorder = RecordingEnvironment()
+        recorder.statusAfter = daemon()
+        recorder.journal = [DisplaySafetyStatus(
+            state: .blocked, reason: "display safety circuit is open: teardown not verified")]
+        let (recovery, _) = run(recorder)
+        let stuck = daemon(safety: DisplaySafetyStatus(
+            state: .blocked, reason: "display safety circuit is open: teardown not verified"))
+        let outcome = recovery.restart(condition(stuck, displays: 0))
+        XCTAssertEqual(outcome, .stillBlocked(
+            "SpaceO 1.1.0 still blocks display changes (teardown not verified)."))
+        XCTAssertFalse(recorder.calls.contains { $0.contains("clear-host-health") })
+    }
+
+    func testAJournalThatCannotBeReadAfterABlockIsNotCalledRecovered() {
+        let recorder = RecordingEnvironment()
+        recorder.statusAfter = daemon()
+        recorder.journal = [DisplaySafetyStatus(state: .unknown, reason: "cannot open")]
+        let (recovery, _) = run(recorder)
+        let outcome = recovery.restart(condition(latched(version: "1.1.0"), displays: 0))
+        XCTAssertEqual(outcome, .stillBlocked(
+            "SpaceO 1.1.0 is running, but the block wasn't confirmed cleared."))
+        XCTAssertEqual(recorder.calls.filter { $0 == "journal" }.count,
+                       ViewerDaemonRecovery.journalReadAttempts, "asked again, a bounded number of times")
+    }
+
+    func testAJournalReadThatSettlesIsBelieved() {
+        let recorder = RecordingEnvironment()
+        recorder.statusAfter = daemon()
+        recorder.journal = [DisplaySafetyStatus(state: .unknown), DisplaySafetyStatus(state: .ready)]
+        let (recovery, _) = run(recorder)
+        let outcome = recovery.restart(condition(latched(version: "1.1.0"), displays: 0))
+        XCTAssertEqual(outcome, .recovered("SpaceO 1.1.0 is running."))
+    }
+
+    func testAnUnreadableJournalDoesNotFailAnUpdateThatWasNeverBlocked() {
+        let recorder = RecordingEnvironment()
+        recorder.statusAfter = daemon()
+        recorder.journal = [DisplaySafetyStatus(state: .unknown)]
+        let (recovery, _) = run(recorder)
+        let outcome = recovery.restart(condition(daemon(version: "1.0.9"), displays: 0))
+        XCTAssertEqual(outcome, .recovered("SpaceO 1.1.0 is running."))
+        XCTAssertEqual(recorder.calls.filter { $0 == "journal" }.count, 1)
+    }
+
+    func testADaemonThatHasReadTheJournalSpeaksForIt() {
+        // The new daemon is already creating a display: the pending marker is its own work.
+        let recorder = RecordingEnvironment()
+        recorder.statusAfter = daemon()
+        recorder.statusAfterJournalRead = daemon(safety: DisplaySafetyStatus(state: .ready))
+        recorder.journal = [DisplaySafetyStatus(
+            state: .blocked, reason: "a display mutation or live case is pending or was interrupted")]
+        let (recovery, _) = run(recorder)
+        let outcome = recovery.restart(condition(daemon(version: "1.0.9"), sessions: 1))
+        XCTAssertEqual(outcome, .recovered("SpaceO 1.1.0 is running."))
+
+        let reporting = RecordingEnvironment()
+        reporting.statusAfter = daemon(safety: DisplaySafetyStatus(state: .ready))
+        reporting.journal = [DisplaySafetyStatus(state: .blocked, reason: "pending")]
+        let (second, _) = run(reporting)
+        XCTAssertTrue(second.restart(condition(daemon(version: "1.0.9"))).isSuccess)
+        XCTAssertFalse(reporting.calls.contains("journal"), "its own report needs no file read")
+    }
+
+    func testAnUpdateThatCameBackAsAnotherVersionIsNotCalledDone() {
+        let recorder = RecordingEnvironment()
+        recorder.statusAfter = daemon(version: "1.0.9", supervised: true)
+        let (recovery, _) = run(recorder)
+        var supervised = condition(daemon(version: "1.0.9", supervised: true))
+        supervised.supervisedByLaunchd = true
+        XCTAssertEqual(recovery.restart(supervised), .failed(
+            "SpaceO restarted as 1.0.9, not 1.1.0. Update the spaceo that launchd starts."))
+
+        let detached = RecordingEnvironment()
+        detached.statusAfter = daemon(version: "1.0.10")
+        let (second, _) = run(detached)
+        XCTAssertEqual(second.restart(condition(daemon(version: "1.0.9"))), .failed(
+            "SpaceO restarted as 1.0.10, not 1.1.0."))
+    }
+
     // MARK: - Policy and words
 
     func testEndingTheProcessNeedsARefusalAnIdentityAndASettledMac() {
@@ -467,21 +592,39 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
     }
 
     func testARefusalToStopIsRememberedUntilSpaceOIsBack() {
+        let stuck = UUID()
         var state = ViewerRecoveryState()
-        XCTAssertFalse(state.canEndProcess)
-        state.finish(.refused("no", canEndProcess: false))
-        XCTAssertFalse(state.canEndProcess, "nothing is stranded, so there is nothing to end")
-        state.finish(.refused("no", canEndProcess: true))
-        XCTAssertTrue(state.canEndProcess)
-        state.finish(.failed("this Mac has not settled"))
-        XCTAssertTrue(state.canEndProcess, "an attempt that ended nothing keeps the offer")
+        XCTAssertFalse(state.canEndProcess(daemon: stuck))
+        state.finish(.refused("no", canEndProcess: false), daemon: stuck)
+        XCTAssertFalse(state.canEndProcess(daemon: stuck),
+                       "nothing is stranded, so there is nothing to end")
+        state.finish(.refused("no", canEndProcess: true), daemon: stuck)
+        XCTAssertTrue(state.canEndProcess(daemon: stuck))
+        state.finish(.failed("this Mac has not settled"), daemon: stuck)
+        XCTAssertTrue(state.canEndProcess(daemon: stuck),
+                      "an attempt that ended nothing keeps the offer")
         state.phase = .running
-        XCTAssertFalse(state.canEndProcess)
-        state.finish(.stillBlocked("back, still stopped"))
-        XCTAssertFalse(state.canEndProcess, "a new daemon has not refused anything")
-        state.finish(.refused("no", canEndProcess: true))
-        state.finish(.recovered("ok"))
-        XCTAssertFalse(state.canEndProcess)
+        XCTAssertFalse(state.canEndProcess(daemon: stuck))
+        state.finish(.stillBlocked("back, still stopped"), daemon: stuck)
+        XCTAssertFalse(state.canEndProcess(daemon: stuck), "a new daemon has not refused anything")
+        state.finish(.refused("no", canEndProcess: true), daemon: stuck)
+        state.finish(.recovered("ok"), daemon: stuck)
+        XCTAssertFalse(state.canEndProcess(daemon: stuck))
+    }
+
+    func testARefusalBelongsToTheDaemonThatRefused() {
+        let stuck = UUID()
+        var state = ViewerRecoveryState()
+        state.finish(.refused("no", canEndProcess: true), daemon: stuck)
+        XCTAssertFalse(state.canEndProcess(daemon: UUID()),
+                       "a daemon that replaced it has refused nothing")
+        XCTAssertFalse(state.canEndProcess(daemon: nil), "no daemon answers")
+        XCTAssertTrue(state.canEndProcess(daemon: stuck))
+
+        var unidentified = ViewerRecoveryState()
+        unidentified.finish(.refused("no", canEndProcess: true), daemon: nil)
+        XCTAssertFalse(unidentified.canEndProcess(daemon: nil),
+                       "a refusal from a daemon nobody identified offers nothing")
     }
 
     func testThePlanIsSaidBeforeItRuns() {
@@ -492,7 +635,7 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         XCTAssertEqual(condition(latched()).plan, .replaceBlockedDaemon)
         XCTAssertEqual(condition(latched(), sessions: 3).planSummary,
                        "Ends 3 sessions, then restarts into 1.1.0.")
-                XCTAssertEqual(condition(latched()).safety.shortReason, "Heavy memory swapping")
+        XCTAssertEqual(condition(latched()).safety.shortReason, "Heavy memory swapping")
         XCTAssertEqual(
             ViewerDisplaySafety.concise(
                 "could not create the agent display: display safety circuit is open: host "
@@ -558,7 +701,8 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         model.endDaemonProcess()
         XCTAssertFalse(model.recovery.isRunning, "the daemon has not refused to stop yet")
 
-        model.recovery.finish(.refused("would not stop", canEndProcess: true))
+        model.recovery.finish(.refused("would not stop", canEndProcess: true),
+                              daemon: model.daemonCondition.instanceID)
         model.recovery.hostHealth = .unsettled("memory_pressure")
         XCTAssertFalse(model.endProcessBlockers.isEmpty)
         model.endDaemonProcess()
@@ -567,9 +711,30 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testADaemonThatReplacedTheOneThatRefusedIsNeverEnded() {
+        let recorder = RecordingEnvironment()
+        let model = ViewerModel(automaticRefresh: false, accessibilityAnnouncement: { _ in })
+        model.recoveryEnvironment = recorder.environment
+        let stuck = UUID()
+        model.applyControlPlane(sessions: [], poolResponse: pool(latched(instance: stuck)))
+        model.recovery.finish(.refused("would not stop", canEndProcess: true),
+                              daemon: model.daemonCondition.instanceID)
+        model.recovery.hostHealth = .settled
+        XCTAssertEqual(model.endProcessBlockers, [], "the daemon that refused may be ended")
+
+        // Another client restarts SpaceO while the sheet is open; the new one is latched too.
+        model.applyControlPlane(sessions: [], poolResponse: pool(latched(instance: UUID())))
+        XCTAssertFalse(model.recovery.canEndProcess(daemon: model.daemonCondition.instanceID))
+        XCTAssertFalse(model.endProcessBlockers.isEmpty)
+        model.endDaemonProcess()
+        XCTAssertFalse(model.recovery.isRunning)
+        XCTAssertEqual(recorder.calls, [], "the replacement was not sampled, signalled or stopped")
+    }
+
+    @MainActor
     func testAConfirmedRecoveryRunsOffTheMainActorAndReportsItsOutcome() async throws {
         let recorder = RecordingEnvironment()
-        let replacement = daemon()
+        let replacement = daemon(version: SpaceOVersion.current)
         recorder.statusAfter = replacement
         let instance = UUID()
         let model = ViewerModel(
@@ -589,7 +754,7 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         XCTAssertEqual(model.recovery.outcome?.isSuccess, true)
         XCTAssertEqual(recorder.calls.filter { $0.hasPrefix("helper") }.count, 1,
                        "a second press while running starts nothing")
-        try await waitUntil { model.infrastructure.daemon?.version == "1.1.0" }
+        try await waitUntil { model.infrastructure.daemon?.version == SpaceOVersion.current }
         XCTAssertFalse(model.workspaceBanners.contains { $0.kind == .restarted },
                        "a restart the person asked for is not announced as a surprise")
         XCTAssertTrue(model.recoveryPresented, "the sheet stays to show the result")

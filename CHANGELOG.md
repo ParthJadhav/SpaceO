@@ -28,8 +28,10 @@ Version 1.1.0 was tagged but not published. Its changes first ship in 1.1.1.
 - **Recover** in the Viewer restarts SpaceO into the Viewer's version. For a blocked
   SpaceO it stops it, clears the block once the Mac is ready, and starts it again. If
   SpaceO cannot stop because it still holds a display, the sheet offers **End SpaceO**.
-  That needs a second confirmation and a fresh check of the Mac. The version notice is
-  now a **Restart** button.
+  That needs a second confirmation and a fresh check of the Mac, and applies only to the
+  SpaceO process that refused. Recovery is reported only after the Viewer has read the
+  saved safety state and seen its own version running. The version notice is now a
+  **Restart** button.
 
 ### Changed
 

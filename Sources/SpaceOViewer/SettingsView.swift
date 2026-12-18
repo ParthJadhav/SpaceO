@@ -458,7 +458,7 @@ struct HealthIssueRow: View {
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 3) {
                 Text(alert.title).font(.body.weight(.medium))
-                                if !alert.detail.isEmpty {
+                if !alert.detail.isEmpty {
                     Text(alert.detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)

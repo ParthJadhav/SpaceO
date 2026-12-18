@@ -76,7 +76,7 @@ extension ViewerModel {
         ViewerEndProcessPolicy.blockers(
             condition: daemonCondition,
             hostHealth: recovery.hostHealth,
-            refusedToStop: recovery.canEndProcess)
+            refusedToStop: recovery.canEndProcess(daemon: daemonCondition.instanceID))
     }
 
     /// Restart the daemon the ordinary way. Never ends a process.
@@ -108,12 +108,16 @@ extension ViewerModel {
         Task.detached(priority: .userInitiated) { [weak self] in
             let run = ViewerDaemonRecovery(environment: environment, progress: report)
             let outcome = work(run, condition)
-            await MainActor.run { [weak self] in self?.finishRecovery(outcome) }
+            await MainActor.run { [weak self] in
+                self?.finishRecovery(outcome, daemon: condition.instanceID)
+            }
         }
     }
 
-    func finishRecovery(_ outcome: ViewerRecoveryOutcome) {
-        recovery.finish(outcome)
+    /// `daemon` is the instance the run was started against, which is the one a refusal
+    /// belongs to; the daemon answering now may already be another.
+    func finishRecovery(_ outcome: ViewerRecoveryOutcome, daemon: UUID?) {
+        recovery.finish(outcome, daemon: daemon)
         // The poll that notices the new process may land a moment after this. A refusal
         // restarted nothing, so a restart seen later is someone else's and is announced.
         if case .refused = outcome {
@@ -174,6 +178,7 @@ extension ViewerRecoveryEnvironment {
                 }
                 return nil
             },
+            journalSafety: { Stage.displaySafetyStatus() },
             sleep: { Thread.sleep(forTimeInterval: max(0, min($0, 5))) })
     }
 

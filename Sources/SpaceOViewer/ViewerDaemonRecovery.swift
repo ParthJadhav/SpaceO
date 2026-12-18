@@ -64,7 +64,7 @@ enum ViewerDisplaySafety: Equatable, Sendable {
     /// boilerplate around them.
     var shortReason: String? {
         if let cause { return cause.prefix(1).uppercased() + cause.dropFirst() }
-                guard let daemonReason else { return nil }
+        guard let daemonReason else { return nil }
         let reason = Self.concise(daemonReason)
         return reason.isEmpty ? nil : String(reason.prefix(80))
     }
@@ -96,6 +96,8 @@ struct ViewerDaemonCondition: Equatable, Sendable {
     var viewerVersion: String
     var safety: ViewerDisplaySafety
     var pid: Int32?
+    /// The daemon process this describes. A refusal to stop belongs to one instance.
+    var instanceID: UUID?
     /// When the daemon says it started; checked against the kernel before any signal.
     var startedAt: Date?
     var liveSessions: Int
@@ -114,6 +116,7 @@ struct ViewerDaemonCondition: Equatable, Sendable {
             viewerVersion: viewerVersion,
             safety: .evaluate(daemon),
             pid: daemon?.pid,
+            instanceID: daemon?.instanceID,
             startedAt: daemon?.startedAt,
             liveSessions: max(0, liveSessions),
             virtualDisplays: max(0, virtualDisplays),
@@ -138,7 +141,7 @@ struct ViewerDaemonCondition: Equatable, Sendable {
 
     var title: String {
         switch safety {
-                case .blocked: "SpaceO needs recovery"
+        case .blocked: "SpaceO needs recovery"
         case .paused: "Display changes paused"
         case .ready: isOutdated ? Self.outdatedTitle : "SpaceO is running"
         }
@@ -153,7 +156,7 @@ struct ViewerDaemonCondition: Equatable, Sendable {
     var explanation: String {
         switch safety {
         case .blocked:
-                        let why = safety.cause.map { "Blocked after \($0)." } ?? "Blocked as a precaution."
+            let why = safety.cause.map { "Blocked after \($0)." } ?? "Blocked as a precaution."
             guard isOutdated, let runningVersion else { return why + " Restart to recover." }
             return why + " Restart to update from \(runningVersion)."
         case .paused:
@@ -309,10 +312,11 @@ struct ViewerRecoveryState: Equatable, Sendable {
     var phase: Phase = .idle
     var progress: [String] = []
     var hostHealth: HostHealth = .unknown
-    /// The daemon was asked to stop and would not, while holding a display. Remembered across
-    /// a later attempt that ended nothing (this Mac had not settled), so the person is not
-    /// sent back through a refusal they have already seen.
-    private(set) var stopRefused = false
+    /// The daemon instance that was asked to stop and would not, while holding a display.
+    /// Remembered across a later attempt that ended nothing (this Mac had not settled), so
+    /// the person is not sent back through a refusal they have already seen. It names one
+    /// process: a daemon that replaced it has refused nothing and is never offered for ending.
+    private(set) var stopRefusedBy: UUID?
 
     var isRunning: Bool { phase == .running }
 
@@ -321,20 +325,22 @@ struct ViewerRecoveryState: Equatable, Sendable {
         return nil
     }
 
-    /// Whether ending the process may be offered at all; `ViewerEndProcessPolicy` then decides
-    /// whether it may be confirmed right now.
-    var canEndProcess: Bool {
-        guard stopRefused, !isRunning else { return false }
+    /// Whether ending `daemon`'s process may be offered at all; `ViewerEndProcessPolicy` then
+    /// decides whether it may be confirmed right now. False for any daemon other than the
+    /// one that refused.
+    func canEndProcess(daemon: UUID?) -> Bool {
+        guard let stopRefusedBy, stopRefusedBy == daemon, !isRunning else { return false }
         switch outcome {
         case .refused, .failed: return true
         case .recovered, .stillBlocked, nil: return false
         }
     }
 
-    mutating func finish(_ outcome: ViewerRecoveryOutcome) {
+    /// Record how a run against `daemon` ended.
+    mutating func finish(_ outcome: ViewerRecoveryOutcome, daemon: UUID?) {
         switch outcome {
-        case .refused(_, canEndProcess: true): stopRefused = true
-        case .recovered, .stillBlocked: stopRefused = false
+        case .refused(_, canEndProcess: true): stopRefusedBy = daemon
+        case .recovered, .stillBlocked: stopRefusedBy = nil
         case .refused, .failed: break
         }
         phase = .finished(outcome)
@@ -430,6 +436,9 @@ struct ViewerRecoveryEnvironment: Sendable {
     var spaceODisplaysOnline: @Sendable () -> Int
     /// The daemon answering now, or nil when none answers.
     var daemonStatus: @Sendable () -> DaemonRuntimeInfo?
+    /// The persisted display-safety journal, read without taking its lease. A daemon that
+    /// has just started reports no safety state until it first reads this file.
+    var journalSafety: @Sendable () -> DisplaySafetyStatus
     var sleep: @Sendable (TimeInterval) -> Void
 }
 
@@ -442,6 +451,7 @@ struct ViewerDaemonRecovery: Sendable {
     static let startTimeTolerance: TimeInterval = 120
     static let displayRemovalWait: TimeInterval = 10
     static let pollInterval: TimeInterval = 0.25
+    static let journalReadAttempts = 4
     /// A drain waits for agents to finish; fifteen minutes matches `spaceo daemon restart`.
     static let restartTimeoutSeconds = 900
 
@@ -453,7 +463,7 @@ struct ViewerDaemonRecovery: Sendable {
         case .restartWhenIdle:
             progress(condition.liveSessions == 0
                 ? "Restarting…" : "Waiting for sessions to finish…")
-            return startThisBuild(waitingForSessions: true)
+            return startThisBuild(condition, waitingForSessions: true)
         case .replaceBlockedDaemon:
             progress("Stopping SpaceO…")
             let stop = environment.runHelper(["daemon", "stop", "--operator", "--json"])
@@ -525,14 +535,15 @@ struct ViewerDaemonRecovery: Sendable {
             }
         }
         progress("Starting SpaceO…")
-        let outcome = startThisBuild(waitingForSessions: false)
+        let outcome = startThisBuild(condition, waitingForSessions: false)
         guard case .stillBlocked = outcome, let uncleared, !uncleared.isEmpty else {
             return outcome
         }
         return .stillBlocked(outcome.message + " Couldn't clear it: \(uncleared)")
     }
 
-    private func startThisBuild(waitingForSessions: Bool) -> ViewerRecoveryOutcome {
+    private func startThisBuild(_ condition: ViewerDaemonCondition,
+                                waitingForSessions: Bool) -> ViewerRecoveryOutcome {
         var arguments = ["daemon", "restart", "--operator", "--json"]
         if waitingForSessions {
             arguments += ["--timeout", String(Self.restartTimeoutSeconds)]
@@ -541,15 +552,53 @@ struct ViewerDaemonRecovery: Sendable {
         guard restart.succeeded else {
             return .refused("SpaceO didn't restart: \(restart.summary)", canEndProcess: false)
         }
-        guard let running = environment.daemonStatus() else {
+        guard var running = environment.daemonStatus() else {
             return .failed("SpaceO started but isn't answering yet.")
         }
-        let safety = ViewerDisplaySafety.evaluate(running)
+        var safety = ViewerDisplaySafety.evaluate(running)
+        if !safety.isBlocked, running.displaySafety == nil {
+            // A daemon that has just started has not read the journal and reports nothing,
+            // which is not the same as ready: a latch nobody cleared is still on disk and
+            // refuses the next display. Until the daemon has read the file, the file decides.
+            let journal = readJournal(mustBeKnown: condition.safety.isBlocked)
+            if journal.state != .ready, let again = environment.daemonStatus(),
+               again.displaySafety != nil {
+                // It read the journal meanwhile, and owns it from here: a pending marker
+                // is then its own work in flight, not an interruption.
+                running = again
+                safety = ViewerDisplaySafety.evaluate(again)
+            } else if journal.state == .blocked {
+                safety = .blocked(reason: String(
+                    (journal.reason ?? "").prefix(ViewerDisplaySafety.maximumReasonLength)))
+            } else if journal.state == .unknown, condition.safety.isBlocked {
+                return .stillBlocked("SpaceO \(running.version) is running, but the block "
+                    + "wasn't confirmed cleared.")
+            }
+        }
         if safety.isBlocked {
             return .stillBlocked("SpaceO \(running.version) still blocks display changes"
                 + (safety.shortReason.map { " (\($0))." } ?? "."))
         }
+        // launchd restarts the spaceo it was installed with, which can be an older one.
+        guard running.version == condition.viewerVersion else {
+            return .failed("SpaceO restarted as \(running.version), not "
+                + "\(condition.viewerVersion)."
+                + (running.supervisedByLaunchd == true
+                    ? " Update the spaceo that launchd starts." : ""))
+        }
         return .recovered("SpaceO \(running.version) is running.")
+    }
+
+    /// A concurrent journal write reads as unknown; ask again briefly before believing it.
+    private func readJournal(mustBeKnown: Bool) -> DisplaySafetyStatus {
+        var status = environment.journalSafety()
+        var attempts = 1
+        while mustBeKnown, status.state == .unknown, attempts < Self.journalReadAttempts {
+            environment.sleep(Self.pollInterval)
+            status = environment.journalSafety()
+            attempts += 1
+        }
+        return status
     }
 
     static func describe(_ health: DisplayHostHealthReport) -> String {

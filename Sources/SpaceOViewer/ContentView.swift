@@ -565,7 +565,7 @@ struct SessionCanvas: View {
                     .foregroundStyle(.white.opacity(0.6))
                 Text("Allow Screen Recording to see this session")
                     .font(.headline)
-                                if !model.permissions.accessibility {
+                if !model.permissions.accessibility {
                     Text("Taking control also needs Accessibility.")
                         .font(.callout)
                         .foregroundStyle(.white.opacity(0.7))
