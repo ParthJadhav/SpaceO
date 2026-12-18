@@ -47,7 +47,7 @@ after a timed-out wait. `SPACEO_SESSION` and `SPACEO_LEASE` fill in `--session` 
 | `MISS screen-recording`; screenshots fail but input works | Same, for Screen Recording | Privacy & Security → Screen & System Audio Recording → enable the host app. |
 | CLI says `ok` but `daemon can drive: NO` | The daemon was started by a different app (an MCP client) that lacks the grant | Grant Accessibility to that client, then `spaceo daemon stop` and let it restart. `doctor` reports client and daemon grants separately for this reason. |
 | Grants were fine, then vanished after a rebuild | Ad-hoc-signed binaries change identity on every build | For the Viewer, `make viewer` picks up a Developer ID or Apple Development certificate if one exists; or re-grant. The CLI inherits its host's grants and is unaffected. |
-| Viewer: "Control unavailable. Accessibility permission is required" | `SpaceO Viewer.app` needs its own grants | Enable the Viewer in both Accessibility and Screen Recording; the in-app banner links to the panes. |
+| Viewer: "Allow Accessibility first" | `SpaceO Viewer.app` needs its own grants | Enable the Viewer in both Accessibility and Screen Recording; the in-app banner links to the panes. |
 
 ## Daemon
 
@@ -109,8 +109,8 @@ after a timed-out wait. `SPACEO_SESSION` and `SPACEO_LEASE` fill in `--session` 
 | Screen goes blank or input seems dead after heavy live runs | Same, at its worst; see the [incident report](incidents/2026-07-26-display-input-lockout.md) | Same sleep/wake. Do not run `make test-live` or the computer-use matrix on a desktop you are using. |
 | `SpaceO display ids` still listed 15 s after the last session ended | Empty displays stay for a 15-second reuse window | Expected. They retire on their own. |
 | Session creation fails with a CoreGraphics or WindowServer error | The requested geometry or density could not be allocated | Lower `SPACEO_SESSIONS_PER_DISPLAY`, drop `SPACEO_DISPLAY_SIZE`, or check `spaceo pool`. |
-| Viewer: "SpaceO has stopped changing displays", or **Remove Display** opens a recovery sheet | The daemon latched its display-safety circuit and will not add or remove a display. A daemon older than the Viewer cannot resume from a swap-in burst. | Click **Recover**. If SpaceO cannot stop because it still holds a display, wait until the sheet shows this Mac as settled, then confirm **End Service**. See [display safeguards](DISPLAY_SAFETY.md). |
-| Viewer: "Display changes are paused" | Heavy memory or swap use; the daemon resumes after two quiet intervals | Expected. Wait, or use **Try Again** on the refused action. |
+| Viewer: "SpaceO needs recovery", or **Remove Display** opens a recovery sheet | The daemon latched its display-safety circuit and will not add or remove a display. A daemon older than the Viewer cannot resume from a swap-in burst. | Click **Recover**. If SpaceO cannot stop because it still holds a display, wait until the sheet shows **This Mac: Ready**, then confirm **End SpaceO**. See [display safeguards](DISPLAY_SAFETY.md). |
+| Viewer: "Display changes paused" | Heavy memory or swap use; the daemon resumes after two quiet intervals | Expected. Wait, or use **Try Again** on the refused action. |
 | Viewer refuses Control on a display | It is a physical display, or an empty SpaceO display | Expected: physical displays are view-only; pick a SpaceO display that holds a session. |
 
 ## MCP clients

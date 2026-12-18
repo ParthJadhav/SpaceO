@@ -69,7 +69,7 @@ struct ViewerStreamHealth: Equatable, Sendable {
         case .idle: "Idle"
         case .starting: "Starting"
         case .live: "Live"
-        case let .stalled(seconds): "Stalled · last update \(seconds)s ago"
+        case let .stalled(seconds): "Stalled · \(seconds)s"
         case .failed: "Failed"
         }
     }
@@ -79,11 +79,10 @@ struct ViewerStreamHealth: Equatable, Sendable {
         case .live:
             let fps = Int((framesPerSecond ?? 0).rounded())
             return fps == 0
-                ? "Live · the screen has not changed recently"
+                ? "Live · no recent changes"
                 : "Live · \(fps) fps"
         case let .stalled(seconds):
-            return "No frame or heartbeat from the capture for \(seconds)s. The picture may be "
-                + "out of date; Refresh (⌘R) restarts the stream."
+            return "No update for \(seconds)s. Refresh with ⌘R."
         case .idle: return "No stream"
         case .starting: return "Connecting to the display"
         case .failed: return "The stream failed"
@@ -128,12 +127,11 @@ struct ViewerWorkspaceBanner: Equatable, Identifiable, Sendable {
         case .disconnected:
             return [ViewerWorkspaceBanner(
                 kind: .offline, severity: .critical,
-                text: "The SpaceO daemon is offline. Sessions and Control are unavailable "
-                    + "until it is running again.")]
+                text: "SpaceO isn't running.")]
         case .degraded:
             return [ViewerWorkspaceBanner(
                 kind: .reconnecting, severity: .warning,
-                text: "Reconnecting to the SpaceO daemon… What you see may be out of date.")]
+                text: "Reconnecting…")]
         case .connecting:
             return []
         case .connected:
@@ -143,13 +141,12 @@ struct ViewerWorkspaceBanner: Equatable, Identifiable, Sendable {
         if daemonRestarted {
             result.append(ViewerWorkspaceBanner(
                 kind: .restarted, severity: .warning,
-                text: "The daemon restarted; earlier sessions ended."))
+                text: "SpaceO restarted. Earlier sessions ended."))
         }
         if daemon?.draining == true {
             result.append(ViewerWorkspaceBanner(
                 kind: .draining, severity: .warning,
-                text: "The daemon is draining for a restart: running sessions continue, new "
-                    + "sessions are refused until it comes back."))
+                text: "Restarting once sessions finish. New sessions wait."))
         }
         // A stop explains itself and, when the daemon is also out of date, says so in the same
         // breath: two cards used to bury the reason an action failed under a version notice.
@@ -197,7 +194,7 @@ struct ViewerKeyDestination: Equatable, Sendable {
     }
 
     var bannerText: String {
-        isSessionApp ? "Keys → \(title)" : "Keys → \(title) (not this session's app)"
+        isSessionApp ? "Keys → \(title)" : "Keys → \(title) (another app)"
     }
 
     static func resolve(

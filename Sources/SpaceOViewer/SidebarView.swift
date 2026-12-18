@@ -192,7 +192,7 @@ struct SidebarView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("No sessions yet")
                     .font(.callout.weight(.medium))
-                Text("They appear here when an agent starts one.")
+                Text("Agents start them.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -202,7 +202,7 @@ struct SidebarView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("No matches")
                     .font(.callout.weight(.medium))
-                Text("Search looks at titles, owners, apps and window titles.")
+                Text("Try a title, app or window.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -316,7 +316,7 @@ struct SidebarView: View {
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
                 Text(session.recoveryBlockers?.first?.message
-                     ?? "Left behind by an earlier daemon.")
+                     ?? "Left behind.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -325,7 +325,7 @@ struct SidebarView: View {
                     model.request(.reclaimSession(session.id))
                 }
                 .controlSize(.small)
-                .help("Quit this session's leftover apps and remove what it left behind")
+                .help("Quit its leftover apps")
             }
         }
         .padding(.vertical, 3)
@@ -354,7 +354,7 @@ struct SidebarView: View {
                         }
                     }
                 }
-                .help("SpaceO status and health")
+                .help("Health")
                 Spacer()
                 Button { model.showSettings(.general) } label: {
                     Image(systemName: "gearshape").font(.title3)

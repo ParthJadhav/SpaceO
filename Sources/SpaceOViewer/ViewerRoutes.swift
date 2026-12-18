@@ -71,17 +71,13 @@ enum ViewerPermissionKind: String, CaseIterable, Identifiable, Sendable {
     var reason: String {
         switch self {
         case .screenRecording:
-            "macOS only shows an app another app's windows with Screen Recording permission. "
-                + "Without it every session is a black rectangle."
+            "Without it, sessions are black."
         case .accessibility:
-            "Taking control sends your mouse and keyboard to the agent's apps. macOS allows that "
-                + "only for apps with Accessibility permission."
+            "Without it, you can watch but not drive."
         case .daemonAccessibility:
-            "The SpaceO daemon clicks and types for agents through Accessibility. Without it, "
-                + "agents can look but not act."
+            "Without it, agents can look but not act."
         case .daemonScreenRecording:
-            "The SpaceO daemon takes the screenshots agents read. Without Screen Recording "
-                + "permission those come back empty."
+            "Without it, agents' screenshots are empty."
         }
     }
 
@@ -137,7 +133,7 @@ extension ViewerModel {
         if let responsible = infrastructure.daemon?.responsibleProcess, !responsible.isEmpty {
             return responsible
         }
-        return "the app that started the SpaceO daemon"
+        return "the app that started SpaceO"
     }
 
     /// Ask macOS first — its one-time prompt is the fastest path while it has never been

@@ -37,9 +37,14 @@ Status definitions:
 - Recovery runs the bundled CLI: restart when idle for an outdated daemon; stop,
   `safety clear-host-health`, then start for a blocked one. Ending the owner process
   is offered only after a refused stop that strands a display. It needs a confirmation,
-  an exact process identity and a fresh settled health sample. It has unit coverage
-  only: no live run has ended a daemon through the Viewer.
+  an exact process identity and a fresh settled health sample.
   See [display safeguards](docs/DISPLAY_SAFETY.md).
+- Live on December 18: an ad hoc 1.1.1 Viewer recovered that daemon. The stop was
+  refused, **End SpaceO** ended pid 50269, macOS removed the display, the latch cleared
+  and 1.1.1 started. **Remove Display** then removed an empty display on the new daemon,
+  and **Restart** replaced a healthy 1.1.0 daemon. The paused card, a recovery with live
+  sessions and a supervised daemon have unit coverage only. See the
+  [record](docs/validation/2026-12-18-release-1.1.1.md).
 
 ### December 17 attached display blocked by page-ins
 
@@ -51,11 +56,12 @@ Status definitions:
   when allocation pauses. Unsafe graph states and existing persistent failures stay
   blocked. See [display safeguards](docs/DISPLAY_SAFETY.md).
 
-### December 17 release 1.1.0
+### December 18 release 1.1.1
 
-- In verification — [Viewer redesign and multi-agent fixes](docs/RELEASE_NOTES_1.1.0.md).
-  The [preparation record](docs/validation/2026-12-17-release-1.1.0.md) tracks the release
-  gates and remaining live checks.
+- In verification — [Viewer redesign, recovery and multi-agent fixes](docs/RELEASE_NOTES_1.1.1.md).
+  The [preparation record](docs/validation/2026-12-18-release-1.1.1.md) tracks the release
+  gates, the targeted live checks and the remaining qualification. Version 1.1.0 was
+  tagged and not published; see its [record](docs/validation/2026-12-17-release-1.1.0.md).
 
 ### December 17 multi-agent and display reliability review
 

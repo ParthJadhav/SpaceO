@@ -82,33 +82,31 @@ enum ViewerControlPolicy {
                                accessibilityGranted: Bool) -> ControlRequestDisposition {
         guard enabling else { return .disable }
         guard hasSelectedDisplay else {
-            return .blocked("Control unavailable. Select a display first.")
+            return .blocked("Select a display first.")
         }
         guard selectedDisplayIsSpaceO else {
             return .blocked(
-                "Control unavailable. Physical displays are view-only; select a SpaceO display."
+                "Physical displays are view-only."
             )
         }
         guard hasActiveSession else {
             return .blocked(
-                "Control unavailable. Wait for an active agent session on this display."
+                "No session on this display."
             )
         }
         guard streamRunning else {
             return .blocked(
-                "Control unavailable. Wait for a live stream before sending input."
+                "Waiting for the live view."
             )
         }
         guard screenRecordingGranted else {
             return .blocked(
-                "Control unavailable. Screen Recording permission is required to see the "
-                    + "display before sending input."
+                "Allow Screen Recording first."
             )
         }
         guard accessibilityGranted else {
             return .blocked(
-                "Control unavailable. Accessibility permission is required to send input "
-                    + "to the selected display."
+                "Allow Accessibility first."
             )
         }
         return .enable
@@ -132,26 +130,23 @@ enum ViewerAccessibility {
                             controlEnabled: Bool,
                             controlUnavailableReason: String? = nil) -> String {
         if controlEnabled {
-            return "Keyboard and pointer input go to the remote display. Press "
-                + "\(ViewerControlPolicy.localExitDescription) to exit Control."
+            return "Input goes to the session. \(ViewerControlPolicy.localExitDescription) exits."
         }
         if let controlUnavailableReason {
             return controlUnavailableReason
         }
         if !streamRunning {
-            return "The remote display stream is unavailable. Control cannot be enabled until "
-                + "the stream is live."
+            return "No live view yet."
         }
-        return "A streamed remote display. Turn on Control to send keyboard and pointer input."
+        return "Take control to send input."
     }
 
     static func controlAnnouncement(enabled: Bool, displayName: String?) -> String {
         if enabled {
             let destination = displayName.map { " for \($0)" } ?? ""
-            return "Control enabled\(destination). Keyboard and pointer input now go to the "
-                + "remote display. Press \(ViewerControlPolicy.localExitDescription) to exit."
+            return "Control enabled\(destination). \(ViewerControlPolicy.localExitDescription) exits."
         }
-        return "Control disabled. Keyboard and pointer input stay on this Mac."
+        return "Control disabled."
     }
 }
 
@@ -491,7 +486,7 @@ final class ViewerInputController: @unchecked Sendable {
             target = hitTest(at: global)
         }
         guard let target else {
-            if phase == .down { note("nothing to click there — that part of the stage is empty") }
+            if phase == .down { note("nothing to click there") }
             return
         }
 
@@ -624,7 +619,7 @@ final class ViewerInputController: @unchecked Sendable {
         }
         let target = keyTarget ?? frontWindowProvider(display.bounds)
         guard let target else {
-            if down { note("no window on this stage to type into — click one first") }
+            if down { note("click a window first") }
             return
         }
 
@@ -760,8 +755,7 @@ final class ViewerInputController: @unchecked Sendable {
             // recovery remains a visible warning rather than being silently swallowed.
             InputRouter.endPointerInput(route)
             let warning = InputNote(
-                text: "Pointer input stopped because the local input route could not be "
-                    + "verified as restored: \(error.localizedDescription)",
+                text: "Pointer input stopped: \(error.localizedDescription)",
                 isWarning: true
             )
             DispatchQueue.main.async { [weak self] in self?.onNote?(warning) }

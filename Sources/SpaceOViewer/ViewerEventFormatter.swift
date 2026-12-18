@@ -25,7 +25,7 @@ enum ViewerEventFormatter {
         if event.redacted == true {
             return Formatted(
                 title: title(forKind: event.kind),
-                detail: "Details hidden: another controller's session.",
+                detail: "Hidden: another agent's session.",
                 severity: .info,
                 isAgentAction: event.kind == "agent.action")
         }
@@ -45,39 +45,38 @@ enum ViewerEventFormatter {
             switch value("verdict") {
             case "intact":
                 return Formatted(title: "Isolation intact",
-                                 detail: "The last check found no effect on your desktop.",
+                                 detail: "",
                                  severity: .info, isAgentAction: false)
             case "breached":
                 var parts: [String] = []
                 if let action = value("action") { parts.append("After the agent's \(action).") }
                 if let failures = value("failures") { parts.append(failures) }
-                if parts.isEmpty { parts.append("The session reached your desktop, focus, or pointer.") }
+                if parts.isEmpty { parts.append("Reached your desktop, focus or pointer.") }
                 return Formatted(title: "Isolation breached", detail: parts.joined(separator: " "),
                                  severity: .critical, isAgentAction: false)
             case let other:
                 return Formatted(
                     title: "Isolation not confirmed",
-                    detail: "Verdict: \(other ?? "unknown"). Missing evidence is not a pass.",
+                    detail: "Verdict: \(other ?? "unknown").",
                     severity: .warning, isAgentAction: false)
             }
 
         case "input.paused":
             if value("byOperator") == "true" {
                 return Formatted(title: "Agent paused by you",
-                                 detail: "Agent input commands are refused until you resume.",
+                                 detail: "",
                                  severity: .info, isAgentAction: false)
             }
             if let reason = value("reason") {
                 return Formatted(title: "Agent needs you", detail: reason,
                                  severity: .warning, isAgentAction: false)
             }
-            return Formatted(title: "Agent paused itself", detail: "No reason given.",
+            return Formatted(title: "Agent paused itself", detail: "",
                              severity: .info, isAgentAction: false)
 
         case "input.resumed":
             let note = value("handoffNote") == "present"
-                ? "Agent input accepted again; your hand-back note goes with its next command."
-                : "Agent input accepted again."
+                ? "With your note." : ""
             return Formatted(title: "Agent resumed", detail: note,
                              severity: .info, isAgentAction: false)
 
@@ -87,15 +86,14 @@ enum ViewerEventFormatter {
             if let owner = value("owner") { parts.append("by \(owner)") }
             if let display = value("display") { parts.append("on display \(display)") }
             return Formatted(title: "Session created",
-                             detail: parts.isEmpty ? "A new session started." : parts.joined(separator: " "),
+                             detail: parts.joined(separator: " "),
                              severity: .info, isAgentAction: false)
 
         case "session.destroyed":
             let complete = value("complete") == "true"
             return Formatted(
                 title: "Session ended",
-                detail: complete ? "Its apps were quit and its tile freed."
-                    : "Cleanup did not finish; check Health.",
+                detail: complete ? "" : "Cleanup didn't finish. Check Health.",
                 severity: complete ? .info : .warning, isAgentAction: false)
 
         case "app.launched":
@@ -109,14 +107,13 @@ enum ViewerEventFormatter {
         case "app.exited":
             let names = value("names")?.split(separator: ",").joined(separator: ", ")
             return Formatted(title: "App quit",
-                             detail: names.map { "\($0) is no longer running." }
-                                ?? "An app in this session quit.",
+                             detail: names ?? "",
                              severity: .warning, isAgentAction: false)
 
         case "daemon.draining":
             let deadline = value("deadlineSeconds").map { " within \($0)s" } ?? ""
-            return Formatted(title: "Daemon draining",
-                             detail: "The daemon will restart\(deadline); new sessions are refused.",
+            return Formatted(title: "Restart pending",
+                             detail: "Restarts\(deadline). New sessions wait.",
                              severity: .warning, isAgentAction: false)
 
         case "session.annotated":
@@ -124,7 +121,7 @@ enum ViewerEventFormatter {
             let colour = value("colorTag").map { "colour \($0)" }
             let parts = [title, colour].compactMap { $0 }
             return Formatted(title: "Session renamed",
-                             detail: parts.isEmpty ? "Title and colour cleared." : parts.joined(separator: ", "),
+                             detail: parts.isEmpty ? "Cleared." : parts.joined(separator: ", "),
                              severity: .info, isAgentAction: false)
 
         case "operator.action":
@@ -134,7 +131,7 @@ enum ViewerEventFormatter {
 
         case "recording.stopped":
             return Formatted(title: "Recording stopped",
-                             detail: value("reason") ?? "The session recording ended.",
+                             detail: value("reason") ?? "",
                              severity: .info, isAgentAction: false)
 
         default:
@@ -143,7 +140,7 @@ enum ViewerEventFormatter {
             }
             return Formatted(
                 title: title(forKind: event.kind),
-                detail: pairs.isEmpty ? "No details." : String(pairs.joined(separator: " · ")
+                detail: pairs.isEmpty ? "" : String(pairs.joined(separator: " · ")
                     .prefix(maximumDetailLength)),
                 severity: .info, isAgentAction: false)
         }

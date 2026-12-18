@@ -78,7 +78,7 @@ private struct SessionInspector: View {
         } else {
             ContentUnavailableView(
                 "Nothing Selected", systemImage: "sidebar.right",
-                description: Text("Choose a session in the sidebar to see its apps and details."))
+                description: Text("Choose a session."))
         }
     }
 
@@ -319,8 +319,7 @@ private struct ActivityInspector: View {
             if visible.isEmpty {
                 ContentUnavailableView(
                     "No Activity Yet", systemImage: "clock",
-                    description: Text("Agent actions, sessions starting and ending, and "
-                                      + "connection changes show up here."))
+                    description: Text("Agent actions appear here."))
             } else {
                 List(visible) { event in
                     eventRow(event)

@@ -146,11 +146,24 @@ approval, or instructing users to disable Gatekeeper or SIP.
 
 ## Current status
 
-Version `1.1.0` is in preparation. It includes the [Viewer redesign](https://github.com/ParthJadhav/SpaceO/pull/76)
-and [multi-agent fixes](https://github.com/ParthJadhav/SpaceO/pull/75). See the
-[release notes](RELEASE_NOTES_1.1.0.md) and [preparation record](validation/2026-12-17-release-1.1.0.md).
-The live suite, computer-use matrix and signed-app behavior qualification remain outstanding.
-The signed candidate and publication require separate protected approvals.
+Version `1.1.1` is in preparation as an **owner-directed release with a qualification
+exception**. On December 18, 2026 the owner instructed: **"fix and test all issues. Once done
+create a release"**. This is recorded as GO to construct and publish 1.1.1 from remote `main`,
+conditional on passing source, CI, signing, notarization, immutable-candidate and distribution
+checks. It carries the [Viewer redesign](https://github.com/ParthJadhav/SpaceO/pull/76),
+[multi-agent fixes](https://github.com/ParthJadhav/SpaceO/pull/75), the
+[swap-in pause](https://github.com/ParthJadhav/SpaceO/pull/77) and
+[Viewer recovery](https://github.com/ParthJadhav/SpaceO/pull/78). The exception covers the
+missing full live suite and computer-use matrix on the release source and missing
+signed-artifact behavior qualification; the desktop was in use and not reserved. Targeted
+live checks of the Viewer recovery ran on the owner's Mac with an ad hoc build and are
+recorded as such, not as qualification. It does not relabel any missing run as passed or
+approve a runtime safety bypass. See the [1.1.1 notes](RELEASE_NOTES_1.1.1.md) and
+[preparation record](validation/2026-12-18-release-1.1.1.md).
+
+Version `1.1.0` was tagged at `7842c35` and never published. Its candidate run was cancelled
+after an installed 1.0.9 daemon latched during live-test preparation. The tag stays; see its
+[preparation record](validation/2026-12-17-release-1.1.0.md).
 
 Version `1.0.11` is [published as latest](https://github.com/ParthJadhav/SpaceO/releases/tag/v1.0.11)
 as an **owner-directed maintenance release with a qualification

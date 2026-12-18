@@ -87,11 +87,9 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
             viewerVersion: "1.1.0")
         XCTAssertEqual(banners.map(\.kind), [.blocked],
                        "the version notice must not sit beside, and bury, the reason")
-        XCTAssertEqual(banners.first?.text, "SpaceO has stopped changing displays")
-        let detail = banners.first?.detail ?? ""
-        XCTAssertTrue(detail.contains("moving a lot of memory to and from disk"), detail)
-        XCTAssertTrue(detail.contains("version 1.0.9"), detail)
-        XCTAssertTrue(detail.contains("restarting into 1.1.0"), detail)
+        XCTAssertEqual(banners.first?.text, "SpaceO needs recovery")
+        XCTAssertEqual(banners.first?.detail,
+                       "Blocked after heavy memory swapping. Restart to update from 1.0.9.")
     }
 
     func testOutdatedAndPausedDaemonsGetTheirOwnBanners() {
@@ -99,10 +97,8 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
             connectivity: .connected, daemon: daemon(version: "1.0.9"), daemonRestarted: false,
             viewerVersion: "1.1.0")
         XCTAssertEqual(outdated.map(\.kind), [.outdated])
-        XCTAssertEqual(outdated.first?.text, "SpaceO needs a restart to finish updating")
-        XCTAssertEqual(outdated.first?.detail,
-                       "The running service is version 1.0.9; this Viewer is 1.1.0. Fixes in "
-                           + "1.1.0 take effect after a restart.")
+        XCTAssertEqual(outdated.first?.text, "Restart to finish updating")
+        XCTAssertEqual(outdated.first?.detail, "Running 1.0.9; this Viewer is 1.1.0.")
 
         let paused = ViewerWorkspaceBanner.banners(
             connectivity: .connected,
@@ -110,7 +106,8 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
                 state: .blocked, reasons: ["swap_activity"], temporaryRefusal: true)),
             daemonRestarted: false, viewerVersion: "1.1.0")
         XCTAssertEqual(paused.map(\.kind), [.paused])
-        XCTAssertTrue(paused.first?.detail?.contains("resumes on its own") == true)
+        XCTAssertEqual(paused.first?.detail,
+                       "Paused after heavy memory swapping. Resumes on its own.")
     }
 
     // MARK: - The field report
@@ -151,7 +148,7 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
 
         let condition = model.daemonCondition
         XCTAssertEqual(failure.remedy(for: condition), .recover)
-        XCTAssertTrue(failure.message(for: condition).contains("version 1.0.9"))
+        XCTAssertTrue(failure.message(for: condition).contains("update from 1.0.9"))
         XCTAssertEqual(model.workspaceBanners.map(\.kind), [.blocked])
         XCTAssertTrue(model.healthAlerts.contains { $0.id == "display-safety"
             && $0.action == .recoverDaemon })
@@ -204,7 +201,7 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         let failure = model.actionFailure
         XCTAssertEqual(failure?.remedy(for: model.daemonCondition), .retry)
         XCTAssertTrue(failure?.message(for: model.daemonCondition)
-            .contains("resumes on its own") == true)
+            .contains("Resumes on its own") == true)
 
         model.retryActionFailure()
         XCTAssertNil(model.actionFailure)
@@ -295,7 +292,7 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         let (recovery, _) = run(recorder)
         let outcome = recovery.restart(condition(daemon(version: "1.0.9"), sessions: 2))
         XCTAssertEqual(outcome,
-                       .recovered("SpaceO 1.1.0 is running and can change displays again."))
+                       .recovered("SpaceO 1.1.0 is running."))
         XCTAssertEqual(recorder.calls,
                        ["helper daemon restart --operator --json --timeout 900"],
                        "a drain waits for the running sessions; nothing is stopped or signalled")
@@ -309,7 +306,7 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         let (recovery, _) = run(recorder)
         let outcome = recovery.restart(condition(latched()))
         XCTAssertEqual(outcome, .refused(
-            "SpaceO would not stop on its own: teardown incomplete: display 6 was not retired",
+            "SpaceO wouldn't stop: teardown incomplete: display 6 was not retired",
             canEndProcess: true))
         XCTAssertEqual(recorder.calls, ["helper daemon stop --operator --json"],
                        "a refusal never escalates by itself: no signal, no clear, no start")
@@ -322,7 +319,7 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         let (recovery, _) = run(recorder)
         let outcome = recovery.restart(condition(latched(), displays: 0))
         XCTAssertEqual(outcome, .refused(
-            "SpaceO would not stop on its own: detached recovery records are inside their grace",
+            "SpaceO wouldn't stop: detached recovery records are inside their grace",
             canEndProcess: false))
     }
 
@@ -372,8 +369,7 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         let (recovery, _) = run(recorder)
         let outcome = recovery.endProcess(condition(latched()))
         XCTAssertEqual(outcome, .failed(
-            "This Mac has not settled (memory_pressure), so nothing was ended. Close some apps "
-                + "and try again."))
+            "This Mac is busy (memory_pressure). Nothing was ended."))
         XCTAssertEqual(recorder.calls, ["sample"], "no signal was sent")
     }
 
@@ -394,7 +390,7 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         guard case let .failed(message) = recovery.endProcess(condition(latched())) else {
             return XCTFail("expected a failure")
         }
-        XCTAssertTrue(message.contains("did not exit"), message)
+        XCTAssertTrue(message.contains("didn't exit"), message)
         XCTAssertEqual(recorder.calls, ["sample", "signal 15", "signal 9"])
     }
 
@@ -422,7 +418,7 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         guard case let .stillBlocked(message) = outcome else {
             return XCTFail("expected still blocked: \(outcome)")
         }
-        XCTAssertTrue(message.contains("Clearing it was refused: host health refused: "
+        XCTAssertTrue(message.contains("Couldn't clear it: host health refused: "
             + "memory_pressure"), message)
     }
 
@@ -462,11 +458,11 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
     func testTheConfirmationSaysWhatHappensToDisplaysAndSessions() {
         let idle = ViewerEndProcessPolicy.confirmationMessage(condition: condition(latched()))
         XCTAssertTrue(idle.contains("its virtual display"), idle)
-        XCTAssertFalse(idle.contains("still running"), idle)
+        XCTAssertFalse(idle.contains("desktop"), idle)
         let busy = ViewerEndProcessPolicy.confirmationMessage(
             condition: condition(latched(), sessions: 2, displays: 2))
         XCTAssertTrue(busy.contains("its 2 virtual displays"), busy)
-        XCTAssertTrue(busy.contains("2 sessions are still running"), busy)
+        XCTAssertTrue(busy.contains("Windows from 2 sessions"), busy)
         XCTAssertTrue(busy.contains("move to your desktop"), busy)
     }
 
@@ -490,13 +486,22 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
 
     func testThePlanIsSaidBeforeItRuns() {
         XCTAssertEqual(condition(daemon(version: "1.0.9")).plan, .restartWhenIdle)
-        XCTAssertTrue(condition(daemon(version: "1.0.9")).planSummary
-            .contains("nothing is interrupted"))
-        XCTAssertTrue(condition(daemon(version: "1.0.9"), sessions: 1).planSummary
-            .contains("waits for the 1 running session"))
+        XCTAssertEqual(condition(daemon(version: "1.0.9")).planSummary, "Restarts into 1.1.0.")
+        XCTAssertEqual(condition(daemon(version: "1.0.9"), sessions: 1).planSummary,
+                       "Restarts into 1.1.0 once 1 session finishes.")
         XCTAssertEqual(condition(latched()).plan, .replaceBlockedDaemon)
-        XCTAssertTrue(condition(latched(), sessions: 3).planSummary
-            .contains("The 3 running sessions end"))
+        XCTAssertEqual(condition(latched(), sessions: 3).planSummary,
+                       "Ends 3 sessions, then restarts into 1.1.0.")
+                XCTAssertEqual(condition(latched()).safety.shortReason, "Heavy memory swapping")
+        XCTAssertEqual(
+            ViewerDisplaySafety.concise(
+                "could not create the agent display: display safety circuit is open: host "
+                    + "health: swap_activity; stop live work and inspect docs/DISPLAY_SAFETY.md "
+                    + "before recovery"),
+            "host health: swap_activity",
+            "the stop refusal seen on the December 18 daemon, without its wrapper")
+        XCTAssertEqual(ViewerDisplaySafety.concise("teardown incomplete; retry"),
+                       "teardown incomplete; retry", "other refusals are shown whole")
         XCTAssertFalse(condition(daemon()).needsRecovery)
     }
 

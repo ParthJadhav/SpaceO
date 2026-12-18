@@ -18,33 +18,37 @@ struct DaemonRecoverySheet: View {
             buttons(condition, recovery)
         }
         .padding(24)
-        .frame(width: 540)
+        .frame(width: 460)
         .confirmationDialog(
-            "End the SpaceO service?", isPresented: $confirmsEndProcess, titleVisibility: .visible
+            "End SpaceO?", isPresented: $confirmsEndProcess, titleVisibility: .visible
         ) {
-            Button("End Service", role: .destructive) { model.endDaemonProcess() }
+            Button("End SpaceO", role: .destructive) { model.endDaemonProcess() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(ViewerEndProcessPolicy.confirmationMessage(condition: condition))
         }
     }
 
-    private func header(_ condition: ViewerDaemonCondition) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: condition.safety.isBlocked
-                  ? "exclamationmark.shield.fill" : "arrow.triangle.2.circlepath")
+        private func header(_ condition: ViewerDaemonCondition) -> some View {
+        let healthy = !condition.needsRecovery
+        return HStack(alignment: .center, spacing: 14) {
+            Image(systemName: condition.safety.isBlocked ? "exclamationmark.shield.fill"
+                  : healthy ? "checkmark" : "arrow.triangle.2.circlepath")
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 52, height: 52)
-                .background((condition.safety.isBlocked ? Color.orange : Color.blue).gradient,
+                .background((condition.safety.isBlocked ? Color.orange
+                             : healthy ? Color.green : Color.blue).gradient,
                             in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(condition.title).font(.title2.weight(.semibold))
-                Text(condition.explanation)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !condition.explanation.isEmpty {
+                    Text(condition.explanation)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -52,31 +56,26 @@ struct DaemonRecoverySheet: View {
     private func facts(_ condition: ViewerDaemonCondition,
                        _ recovery: ViewerRecoveryState) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            fact("Running service",
+            fact("Version",
                  condition.runningVersion.map {
-                     condition.isOutdated
-                         ? "Version \($0) · this Viewer is \(condition.viewerVersion)"
-                         : "Version \($0)"
-                 } ?? "Unknown version",
+                     condition.isOutdated ? "\($0) · Viewer \(condition.viewerVersion)" : $0
+                 } ?? "Unknown",
                  ok: !condition.isOutdated)
-            if let reason = condition.safety.daemonReason {
-                fact("Reported by SpaceO", reason, ok: false)
+            if let reason = condition.safety.shortReason {
+                fact("Reason", reason, ok: false)
+                    .help(condition.safety.daemonReason ?? reason)
             }
-            fact("Sessions",
-                 condition.liveSessions == 0 ? "None running"
-                     : "\(condition.liveSessions) running",
+            fact("Sessions", condition.liveSessions == 0 ? "None" : "\(condition.liveSessions)",
                  ok: condition.liveSessions == 0)
-            fact("Virtual displays",
-                 condition.virtualDisplays == 0 ? "None attached"
-                     : "\(condition.virtualDisplays) attached",
+            fact("Displays", condition.virtualDisplays == 0 ? "None" : "\(condition.virtualDisplays)",
                  ok: nil)
             switch recovery.hostHealth {
             case .unknown, .sampling:
-                fact("This Mac right now", "Checking…", ok: nil, busy: true)
+                fact("This Mac", "Checking…", ok: nil, busy: true)
             case .settled:
-                fact("This Mac right now", "Settled", ok: true)
+                fact("This Mac", "Ready", ok: true)
             case let .unsettled(reason):
-                fact("This Mac right now", "Not settled (\(reason))", ok: false)
+                fact("This Mac", "Busy (\(reason))", ok: false)
             }
         }
         .padding(16)
@@ -91,7 +90,7 @@ struct DaemonRecoverySheet: View {
         switch recovery.phase {
         case .idle:
             Text(condition.needsRecovery ? condition.planSummary
-                 : "Nothing needs recovering right now.")
+                 : "Nothing to recover.")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
         case .running:
@@ -112,10 +111,10 @@ struct DaemonRecoverySheet: View {
                         Text("Starting…").font(.callout)
                     }
                 }
-                Text("You can close this window; SpaceO keeps going.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
+                // A recovery that worked is already the sheet's title and its Version row.
+        case let .finished(outcome) where outcome.isSuccess && !condition.needsRecovery:
+            EmptyView()
         case let .finished(outcome):
             VStack(alignment: .leading, spacing: 10) {
                 Label {
@@ -141,9 +140,7 @@ struct DaemonRecoverySheet: View {
     private var endProcessExplanation: some View {
         let blockers = model.endProcessBlockers
         return VStack(alignment: .leading, spacing: 6) {
-            Text("SpaceO cannot remove its own virtual display while it is stopped, so it cannot "
-                 + "shut down cleanly. Ending the service makes macOS remove the display "
-                 + "instead. That is safe only while this Mac is settled.")
+            Text("End SpaceO to let macOS remove the display instead.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -158,7 +155,7 @@ struct DaemonRecoverySheet: View {
 
     private var manualRecovery: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Once this Mac has settled, quit your agents' SpaceO connections and run:")
+            Text("When this Mac is quiet, run:")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -192,7 +189,7 @@ struct DaemonRecoverySheet: View {
             }
             .keyboardShortcut(recovery.outcome?.isSuccess == true ? .defaultAction : .cancelAction)
             if recovery.canEndProcess {
-                Button("End Service…", role: .destructive) { confirmsEndProcess = true }
+                Button("End SpaceO…", role: .destructive) { confirmsEndProcess = true }
                     .disabled(!model.endProcessBlockers.isEmpty)
             } else if recovery.outcome?.isSuccess != true, condition.needsRecovery {
                 Button(recovery.outcome == nil ? "Restart SpaceO" : "Try Again") {
@@ -224,7 +221,7 @@ struct DaemonRecoverySheet: View {
             .accessibilityHidden(true)
             Text(label)
                 .foregroundStyle(.secondary)
-                .frame(width: 130, alignment: .leading)
+                .frame(width: 80, alignment: .leading)
             Text(value)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)

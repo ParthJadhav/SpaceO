@@ -163,8 +163,7 @@ extension ViewerModel {
         let previous = keyDestination
         keyDestination = destination
         if !destination.isSessionApp, previous?.pid != destination.pid {
-            let warning = "Keys now go to \(destination.title), which is not one of this "
-                + "session's apps."
+            let warning = "Keys now go to \(destination.title), outside this session."
             note = InputNote(text: warning, isWarning: true)
             accessibilityAnnouncement(warning)
         }

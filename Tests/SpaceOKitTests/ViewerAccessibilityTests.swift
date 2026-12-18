@@ -190,8 +190,7 @@ final class ViewerAccessibilityTests: XCTestCase {
                        "Live stream. Control enabled.")
         XCTAssertEqual(
             view.accessibilityHelp(),
-            "Keyboard and pointer input go to the remote display. Press "
-                + "Control-Command-Escape to exit Control."
+            "Input goes to the session. Control-Command-Escape exits."
         )
 
         view.interactionEnabled = false
@@ -200,8 +199,7 @@ final class ViewerAccessibilityTests: XCTestCase {
                        "Stream unavailable. Viewing only.")
         XCTAssertEqual(
             view.accessibilityHelp(),
-            "The remote display stream is unavailable. Control cannot be enabled until "
-                + "the stream is live."
+            "No live view yet."
         )
     }
 
@@ -229,7 +227,7 @@ final class ViewerAccessibilityTests: XCTestCase {
                 screenRecordingGranted: true,
                 accessibilityGranted: true
             ),
-            .blocked("Control unavailable. Select a display first.")
+            .blocked("Select a display first.")
         )
 
         let noStream = ViewerControlPolicy.controlRequest(
@@ -264,9 +262,9 @@ final class ViewerAccessibilityTests: XCTestCase {
               case let .blocked(accessibilityMessage) = noAccessibility else {
             return XCTFail("a missing stream or permission must block Control")
         }
-        XCTAssertTrue(streamMessage.contains("live stream"))
-        XCTAssertTrue(captureMessage.contains("Screen Recording permission"))
-        XCTAssertTrue(accessibilityMessage.contains("Accessibility permission"))
+        XCTAssertTrue(streamMessage.contains("live view"))
+        XCTAssertTrue(captureMessage.contains("Screen Recording"))
+        XCTAssertTrue(accessibilityMessage.contains("Accessibility"))
 
         let physicalDisplay = ViewerControlPolicy.controlRequest(
             enabling: true,
@@ -291,7 +289,7 @@ final class ViewerAccessibilityTests: XCTestCase {
             return XCTFail("physical and empty displays must never admit Control")
         }
         XCTAssertTrue(physicalMessage.contains("view-only"))
-        XCTAssertTrue(emptyMessage.contains("active agent session"))
+        XCTAssertTrue(emptyMessage.contains("No session"))
     }
 
     func testModelRequiresAnActiveSessionAndLiveStreamAndDisablesControlWhenItStops() throws {
@@ -319,8 +317,8 @@ final class ViewerAccessibilityTests: XCTestCase {
         blocked.setInteractionEnabled(true)
         XCTAssertFalse(blocked.interactionEnabled)
         XCTAssertTrue(blocked.note?.isWarning == true)
-        XCTAssertTrue(blocked.note?.text.contains("live stream") == true)
-        XCTAssertTrue(blockedAnnouncements.last?.contains("live stream") == true)
+        XCTAssertTrue(blocked.note?.text.contains("live view") == true)
+        XCTAssertTrue(blockedAnnouncements.last?.contains("live view") == true)
 
         var liveAnnouncements: [String] = []
         let live = ViewerModel(
@@ -345,9 +343,9 @@ final class ViewerAccessibilityTests: XCTestCase {
         XCTAssertFalse(live.interactionEnabled)
         XCTAssertFalse(live.input.interactionEnabled)
         XCTAssertTrue(live.note?.isWarning == true)
-        XCTAssertTrue(live.note?.text.contains("Control disabled") == true)
+        XCTAssertTrue(live.note?.text.contains("Control released") == true)
         XCTAssertTrue(live.note?.text.contains("capture connection lost") == true)
-        XCTAssertTrue(liveAnnouncements.last?.contains("Control disabled") == true)
+        XCTAssertTrue(liveAnnouncements.last?.contains("Control released") == true)
 
         var failureAnnouncements: [String] = []
         let failed = ViewerModel(
@@ -364,8 +362,8 @@ final class ViewerAccessibilityTests: XCTestCase {
         failed.handleStreamStartFailure(TestStreamError())
         XCTAssertFalse(failed.interactionEnabled)
         XCTAssertTrue(failed.note?.isWarning == true)
-        XCTAssertTrue(failed.note?.text.contains("failed to start") == true)
-        XCTAssertTrue(failureAnnouncements.last?.contains("Control unavailable") == true)
+        XCTAssertTrue(failed.note?.text.contains("live view failed") == true)
+        XCTAssertTrue(failureAnnouncements.last?.contains("Can't take control") == true)
     }
 
     func testModelRefusesControlOnPhysicalOrEmptySpaceODisplays() {
@@ -399,7 +397,7 @@ final class ViewerAccessibilityTests: XCTestCase {
         model.selectDisplay(stage.id)
         model.setInteractionEnabled(true)
         XCTAssertFalse(model.interactionEnabled)
-        XCTAssertTrue(model.note?.text.contains("active agent session") == true)
+        XCTAssertTrue(model.note?.text.contains("No session") == true)
     }
 
     func testDisablingControlReleasesEveryDeliveredRemoteKey() {
@@ -566,7 +564,6 @@ final class ViewerAccessibilityTests: XCTestCase {
             displayName: "Stage — Studio"
         )
         XCTAssertTrue(exited.contains("Control disabled"))
-        XCTAssertTrue(exited.contains("stay on this Mac"))
     }
 
     private func keyEvent(type: NSEvent.EventType,

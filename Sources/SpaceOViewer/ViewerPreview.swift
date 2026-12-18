@@ -138,7 +138,7 @@ enum ViewerPreview {
             model.inspectorSection = .events
             for (title, detail) in [("Agent action", "click · confirmed · Button — Save"),
                                     ("Agent action", "type · confirmed · Text — Release notes"),
-                                    ("Session appeared", "The daemon attached a new session.")] {
+                                    ("Session started", "")] {
                 model.appendEvent(severity: .info, title: title, detail: detail,
                                   sessionID: "notes", isAgentAction: title == "Agent action")
             }
@@ -169,7 +169,8 @@ enum ViewerPreview {
         case .recoveryRefused:
             model.presentRecovery()
             model.recovery.finish(.refused(
-                "SpaceO would not stop on its own: " + stoppedReason, canEndProcess: true))
+                "SpaceO wouldn't stop: " + ViewerDisplaySafety.concise(stoppedReason),
+                canEndProcess: true))
         case .miniMonitor:
             model.selectSession("lisbon")
             MiniMonitorController.shared.setVisible(true, model: model)

@@ -6,28 +6,36 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-18
+
+Version 1.1.0 was tagged but not published. Its changes first ship in 1.1.1.
+
 ### Fixed
 
 - A burst of reads from swap on a Mac with normal memory pressure could leave an empty
   screen attached and prevent SpaceO from quitting. With a verified screen and no swap-outs,
   SpaceO pauses work until two quiet intervals pass. Idle cleanup then resumes. This change
   preserves existing safety blocks and the checks before every display change.
-- In SpaceO Viewer, **Remove Display** could be confirmed and appear to do nothing. When
-  SpaceO refused, the reason showed for about two seconds and the next status update erased
-  it. A refused action now stays above the window, in Settings too, until you dismiss it
-  or it no longer applies.
-- The Viewer did not show when SpaceO had stopped changing displays as a precaution. It
-  now says so, with the reason, and says when the running service is an older version
-  that cannot resume. **Remove Display** opens that explanation when removal cannot work.
+- In SpaceO Viewer, **Remove Display** could be confirmed and appear to do nothing. The
+  refusal showed for about two seconds. A refused action now stays at the top of the
+  window, in Settings too, until you dismiss it or it no longer applies.
+- The Viewer did not show when SpaceO had blocked display changes. It now shows
+  **SpaceO needs recovery** with the reason. **Remove Display** opens the recovery sheet
+  when removal cannot work.
 
 ### Added
 
-- **Recover** in the Viewer restarts SpaceO into the Viewer's version. For a stopped
-  service it asks SpaceO to remove its displays and stop, clears the precaution once the
-  Mac has settled, and starts it again. If the service cannot stop because it still holds
-  a display, the Viewer explains why and offers **End Service**. That needs a second
-  confirmation and a fresh check that the Mac has settled. The older "restart it with
-  `spaceo daemon restart --operator`" notice is now a **Restart** button.
+- **Recover** in the Viewer restarts SpaceO into the Viewer's version. For a blocked
+  SpaceO it stops it, clears the block once the Mac is ready, and starts it again. If
+  SpaceO cannot stop because it still holds a display, the sheet offers **End SpaceO**.
+  That needs a second confirmation and a fresh check of the Mac. The version notice is
+  now a **Restart** button.
+
+### Changed
+
+- The Viewer uses less text. Banners, notices, Settings, the setup guide, confirmations,
+  tooltips, notifications and activity entries are shorter. Activity entries with nothing
+  to add show only a title.
 
 ## [1.1.0] - 2026-12-17
 

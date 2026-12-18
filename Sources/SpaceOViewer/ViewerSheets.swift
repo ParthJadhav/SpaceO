@@ -47,8 +47,7 @@ struct HandoffNoteSheet: View {
     private var summary: String {
         let seconds = Int(max(0, handoff.controlDuration).rounded())
         let duration = seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m \(seconds % 60)s"
-        return "You were in control for \(duration). A short note tells the agent what changed, "
-            + "so it isn't surprised. It carries on when you hand back or skip."
+        return "In control for \(duration). Tell the agent what changed."
     }
 }
 
@@ -79,8 +78,7 @@ struct AgentPauseBanner: View {
             Button("Take Control") { takeControl() }
                 .controlSize(compact ? .mini : .small)
                 .disabled(!canTakeControl)
-                .help("Pause the agent and use this session yourself; you hand it back with a "
-                      + "note when you release")
+                .help("Pause the agent and drive this session")
         }
         .foregroundStyle(compact ? Color.white : Color.primary)
         .padding(.horizontal, compact ? 8 : 12)
@@ -171,8 +169,7 @@ struct FileDropSheet: View {
             TextField("App", text: $app)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Application to open the files with")
-            Text("The app opens on the session's display, not on your desktop. The file stays "
-                 + "where it is.")
+            Text("Opens on the session's display.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack {

@@ -84,13 +84,13 @@ private struct GeneralSettingsPane: View {
 
     var body: some View {
         Form {
-            PaneHeader(pane: .general, summary: "Choose how SpaceO starts and how you watch sessions.")
+            PaneHeader(pane: .general, summary: "Startup and viewing.")
             Section("Live view") {
                 Toggle(isOn: Binding(
                     get: { model.showAgentActions },
                     set: { model.setShowAgentActions($0) })) {
                     Text("Show agent clicks on screen")
-                    Text("A ripple marks each click, green when SpaceO confirmed it landed.")
+                    Text("Green when confirmed.")
                 }
             }
             Section("Mini Monitor") {
@@ -98,13 +98,13 @@ private struct GeneralSettingsPane: View {
                     get: { model.miniMonitorVisible },
                     set: { MiniMonitorController.shared.setVisible($0, model: model) })) {
                     Text("Show Mini Monitor")
-                    Text("A small always-on-top view of the selected session. ⌥⌘M")
+                    Text("Always on top. ⌥⌘M")
                 }
                 Toggle(isOn: Binding(
                     get: { model.preferences.miniMonitorClickThrough },
                     set: { model.setMiniMonitorClickThrough($0) })) {
                     Text("Clicks pass through it")
-                    Text("Lets you work under it. Hide it from the menu bar or with ⌥⌘M.")
+                    Text("Hide it with ⌥⌘M.")
                 }
             }
             Section("Menu Bar") {
@@ -112,8 +112,7 @@ private struct GeneralSettingsPane: View {
                     get: { model.preferences.launchAsMenuBarItemOnly },
                     set: { value in model.updatePreferences { $0.launchAsMenuBarItemOnly = value } })) {
                     Text("Start in the menu bar only")
-                    Text("No window or Dock icon at launch; open the Viewer from the menu bar. "
-                         + "Applies from the next launch.")
+                    Text("No window or Dock icon. Applies next launch.")
                 }
             }
             Section("Getting Started") {
@@ -121,7 +120,7 @@ private struct GeneralSettingsPane: View {
                     Button("Show Guide") { model.presentWalkthrough() }
                 } label: {
                     Text("Setup guide")
-                    Text("Permissions, connecting an agent, and a first session.")
+                    Text("Permissions, agents, first session.")
                 }
             }
             Section("About") {
@@ -147,13 +146,11 @@ private struct AgentsSettingsPane: View {
     var body: some View {
         Form {
             PaneHeader(pane: .agents,
-                       summary: "Connect your AI tools to SpaceO, so each agent gets a screen "
-                           + "of its own instead of yours.")
+                       summary: "Give each AI tool its own screen.")
             Section {
                 AgentConnectionsList()
             } footer: {
-                Text("Connecting adds a “spaceo” entry to that tool's MCP settings and keeps "
-                     + "everything else. Restart the tool afterwards.")
+                Text("Adds “spaceo” to the tool's MCP settings. Restart the tool afterwards.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -223,16 +220,14 @@ private struct AgentConnectionRow: View {
                     .help("Connected to this Viewer's SpaceO")
             case .connected:
                 Button("Use This Viewer") { connect() }
-                    .help("It points at another SpaceO install that works. Switch it to the one "
-                          + "bundled with this Viewer.")
+                    .help("Uses another SpaceO install")
             case .broken:
                 Button("Repair") { connect() }.buttonStyle(.borderedProminent)
             case .notConnected:
                 Button("Connect") { connect() }.buttonStyle(.borderedProminent)
             case .notInstalled:
                 Button("Connect") { connect() }
-                    .help("\(client.displayName) doesn't look installed. Connecting still writes "
-                          + "its settings for when it is.")
+                    .help("\(client.displayName) isn't installed yet")
             }
         }
     }
@@ -244,7 +239,7 @@ private struct AgentConnectionRow: View {
         case .notConnected: "Not connected"
         case .connected(_, current: true): "Connected"
         case let .connected(path, _): "Connected to \(path)"
-        case let .broken(path): "Points at \(path), which is missing"
+        case let .broken(path): "Missing: \(path)"
         }
     }
 }
@@ -326,26 +321,24 @@ private struct PermissionsSettingsPane: View {
     var body: some View {
         Form {
             PaneHeader(pane: .permissions,
-                       summary: "macOS asks before any app can see or control others. SpaceO "
-                           + "needs both, for the Viewer and for its daemon.")
+                       summary: "What macOS lets SpaceO see and control.")
             Section("SpaceO Viewer") {
                 PermissionRow(kind: .screenRecording)
                 PermissionRow(kind: .accessibility)
             }
             Section {
                 if model.infrastructure.daemon == nil {
-                    Text("Start SpaceO to check what its daemon can do.")
+                    Text("Start SpaceO to check.")
                         .foregroundStyle(.secondary)
                 } else {
                     PermissionRow(kind: .daemonAccessibility)
                     PermissionRow(kind: .daemonScreenRecording)
                 }
             } header: {
-                Text("SpaceO Daemon")
+                Text("SpaceO Service")
             } footer: {
                 if model.infrastructure.daemon != nil {
-                    Text("These belong to \(model.grantee(for: .daemonAccessibility)), the app "
-                         + "that started the daemon.")
+                    Text("Granted to \(model.grantee(for: .daemonAccessibility)).")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -395,8 +388,7 @@ private struct ServiceSettingsPane: View {
     var body: some View {
         Form {
             PaneHeader(pane: .spaceo,
-                       summary: "The background service that creates virtual displays and runs "
-                           + "agents' apps on them.")
+                       summary: "Runs agents' apps on virtual displays.")
             Section {
                 HStack(spacing: 12) {
                     Circle()
@@ -405,7 +397,7 @@ private struct ServiceSettingsPane: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(statusTitle).font(.body.weight(.medium))
                         if let runtime = model.infrastructure.daemon {
-                            Text("Version \(runtime.version) · running since "
+                            Text("\(runtime.version) · since "
                                  + runtime.startedAt.formatted(date: .omitted, time: .shortened))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -438,11 +430,10 @@ private struct ServiceSettingsPane: View {
             }
         }
         .confirmationDialog("Stop SpaceO?", isPresented: $confirmsStop, titleVisibility: .visible) {
-            Button("Stop SpaceO and End All Sessions", role: .destructive) { model.stopDaemon() }
+            Button("Stop and End All Sessions", role: .destructive) { model.stopDaemon() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The daemon quits the apps it launched and removes its virtual displays. "
-                 + "The Viewer stays open.")
+            Text("Quits agents' apps and removes virtual displays.")
         }
     }
 
@@ -467,10 +458,12 @@ struct HealthIssueRow: View {
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 3) {
                 Text(alert.title).font(.body.weight(.medium))
-                Text(alert.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+                                if !alert.detail.isEmpty {
+                    Text(alert.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
             }
             Spacer(minLength: 8)
             if let title = alert.actionTitle, let action = alert.action {
@@ -493,11 +486,10 @@ private struct DisplaysSettingsPane: View {
         let displays = model.infrastructure.displays
         Form {
             PaneHeader(pane: .displays,
-                       summary: "Screens that exist only for agents. Nothing on them reaches "
-                           + "yours.")
+                       summary: "Screens only agents use.")
             Section("Displays") {
                 if displays.isEmpty {
-                    Text("None right now. SpaceO creates one when an agent starts a session.")
+                    Text("None yet.")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(Array(displays.enumerated()), id: \.element.displayID) { index, display in
@@ -541,8 +533,7 @@ private struct DisplaysSettingsPane: View {
             } header: {
                 Text("Sharing")
             } footer: {
-                Text("How many sessions share one virtual display. One gives every agent a full "
-                     + "screen; more saves memory. Existing displays keep their layout.")
+                Text("More saves memory. Applies to new displays.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -564,7 +555,7 @@ private struct NotificationsSettingsPane: View {
     var body: some View {
         Form {
             PaneHeader(pane: .notifications,
-                       summary: "When SpaceO should interrupt you. Routine agent actions never do.")
+                       summary: "When SpaceO interrupts you.")
             Section {
                 ForEach(ViewerNotificationClass.allCases) { notificationClass in
                     Toggle(isOn: Binding(
@@ -576,8 +567,7 @@ private struct NotificationsSettingsPane: View {
                     }
                 }
             } footer: {
-                Text("macOS asks for notification permission the first time one is due or you "
-                     + "switch one on.")
+                Text("macOS asks for permission the first time.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

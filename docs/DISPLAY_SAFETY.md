@@ -332,7 +332,7 @@ supervised daemon is restarted by launchd before it; the Viewer then reports the
 latch and the command to run. The Viewer never clears another failure class.
 
 A blocked daemon that still owns a display refuses to stop. Only then does the Viewer offer
-**End Service**, which is the operator termination described above and not a watchdog. It
+**End SpaceO**, which is the operator termination described above and not a watchdog. It
 requires a second confirmation that names what macOS will do to the displays and to any
 running session. It also requires a process the Viewer can identify exactly (pid, kernel
 start time matching the daemon's report, executable name) and a fresh read-only health

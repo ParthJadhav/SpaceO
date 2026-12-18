@@ -49,15 +49,37 @@ enum ViewerDisplaySafety: Equatable, Sendable {
         }
     }
 
-    /// Why, in a clause that completes "… when/while this Mac <cause>". Nil for a reason this
-    /// build does not recognise, so the daemon's own words are shown instead of a guess.
+    /// Why, as a noun phrase that completes "after <cause>". Nil for a reason this build does
+    /// not recognise, so the daemon's own words are shown instead of a guess.
     var cause: String? {
         guard let reason = daemonReason?.lowercased() else { return nil }
-        if reason.contains("swap_activity") { return "was moving a lot of memory to and from disk" }
-        if reason.contains("memory_pressure") { return "was running low on memory" }
-        if reason.contains("waiting_for_quiet_intervals") { return "was settling after heavy memory use" }
-        if reason.contains("colorsync") { return "had an overloaded display colour service" }
+        if reason.contains("swap_activity") { return "heavy memory swapping" }
+        if reason.contains("memory_pressure") { return "low memory" }
+        if reason.contains("waiting_for_quiet_intervals") { return "heavy memory use" }
+        if reason.contains("colorsync") { return "a busy colour service" }
         return nil
+    }
+
+    /// The reason in a few words: the recognised cause, else the daemon's words without the
+    /// boilerplate around them.
+    var shortReason: String? {
+        if let cause { return cause.prefix(1).uppercased() + cause.dropFirst() }
+                guard let daemonReason else { return nil }
+        let reason = Self.concise(daemonReason)
+        return reason.isEmpty ? nil : String(reason.prefix(80))
+    }
+
+    /// A daemon refusal without the wrapper every display-safety refusal carries: what was
+    /// being attempted, "circuit is open", and the pointer to the safety document.
+    static func concise(_ text: String) -> String {
+        var reason = text
+        if let marker = reason.range(of: "circuit is open: ") {
+            reason = String(reason[marker.upperBound...])
+            if let semicolon = reason.firstIndex(of: ";") {
+                reason = String(reason[..<semicolon])
+            }
+        }
+        return reason.trimmingCharacters(in: .whitespaces)
     }
 
     /// A latch the documented `safety clear-host-health` recovery can clear once the owner is
@@ -112,12 +134,12 @@ struct ViewerDaemonCondition: Equatable, Sendable {
 
     // MARK: Words
 
-    static let outdatedTitle = "SpaceO needs a restart to finish updating"
+    static let outdatedTitle = "Restart to finish updating"
 
     var title: String {
         switch safety {
-        case .blocked: "SpaceO has stopped changing displays"
-        case .paused: "Display changes are paused"
+                case .blocked: "SpaceO needs recovery"
+        case .paused: "Display changes paused"
         case .ready: isOutdated ? Self.outdatedTitle : "SpaceO is running"
         }
     }
@@ -125,24 +147,18 @@ struct ViewerDaemonCondition: Equatable, Sendable {
     /// The two versions, when they differ.
     var versionNote: String? {
         guard isOutdated, let runningVersion else { return nil }
-        return "The running service is version \(runningVersion); this Viewer is "
-            + "\(viewerVersion). Fixes in \(viewerVersion) take effect after a restart."
+        return "Running \(runningVersion); this Viewer is \(viewerVersion)."
     }
 
     var explanation: String {
         switch safety {
         case .blocked:
-            let why = safety.cause.map { "It stopped as a precaution when this Mac \($0). " }
-                ?? "It stopped as a precaution after a display operation could not be verified. "
-            let consequence = "Running sessions keep working, but virtual displays cannot be "
-                + "added or removed until SpaceO is restarted."
-            guard isOutdated, let runningVersion else { return why + consequence }
-            return why + consequence + " The running service is version \(runningVersion), "
-                + "which stays stopped; restarting into \(viewerVersion) lets it recover."
+                        let why = safety.cause.map { "Blocked after \($0)." } ?? "Blocked as a precaution."
+            guard isOutdated, let runningVersion else { return why + " Restart to recover." }
+            return why + " Restart to update from \(runningVersion)."
         case .paused:
-            let why = safety.cause.map { "This Mac \($0). " } ?? ""
-            return why + "SpaceO resumes on its own once it has been quiet for a few seconds. "
-                + "Nothing needs to be done."
+            let why = safety.cause.map { "Paused after \($0). " } ?? ""
+            return why + "Resumes on its own."
         case .ready:
             return versionNote ?? ""
         }
@@ -150,21 +166,17 @@ struct ViewerDaemonCondition: Equatable, Sendable {
 
     /// What pressing the sheet's primary button does, before it is pressed.
     var planSummary: String {
-        let sessions = liveSessions == 1 ? "1 running session" : "\(liveSessions) running sessions"
+        let sessions = liveSessions == 1 ? "1 session" : "\(liveSessions) sessions"
         switch plan {
         case .restartWhenIdle:
             return liveSessions == 0
-                ? "SpaceO stops and starts again in version \(viewerVersion). No session is "
-                    + "running, so nothing is interrupted."
-                : "SpaceO waits for the \(sessions) to finish, then starts again in version "
-                    + "\(viewerVersion). New sessions wait until it is back."
+                ? "Restarts into \(viewerVersion)."
+                : "Restarts into \(viewerVersion) once \(sessions) "
+                    + (liveSessions == 1 ? "finishes." : "finish.")
         case .replaceBlockedDaemon:
-            let ending = liveSessions == 0
-                ? "No session is running, so nothing is interrupted."
-                : "The \(sessions) end and SpaceO quits the apps it opened for them."
-            return "SpaceO is asked to remove its virtual displays and stop, the precaution is "
-                + "cleared if this Mac has settled, and SpaceO starts again in version "
-                + "\(viewerVersion). \(ending)"
+            return liveSessions == 0
+                ? "Removes its displays, then restarts into \(viewerVersion)."
+                : "Ends \(sessions), then restarts into \(viewerVersion)."
         }
     }
 
@@ -350,18 +362,17 @@ enum ViewerEndProcessPolicy {
     ) -> [String] {
         var blockers: [String] = []
         if !refusedToStop {
-            blockers.append("SpaceO has not been asked to stop on its own yet.")
+            blockers.append("Try a restart first.")
         }
         if condition.pid == nil {
-            blockers.append("The running service did not report which process it is.")
+            blockers.append("SpaceO's process is unknown.")
         }
         switch hostHealth {
         case .settled: break
         case .unknown, .sampling:
-            blockers.append("Still checking whether this Mac has settled.")
+            blockers.append("Checking this Mac…")
         case let .unsettled(reason):
-            blockers.append("This Mac has not settled (\(reason)). Removing a display now could "
-                + "disturb every screen; close some apps and check again.")
+            blockers.append("This Mac is busy (\(reason)). Close some apps, then check again.")
         }
         return blockers
     }
@@ -370,15 +381,13 @@ enum ViewerEndProcessPolicy {
     static func confirmationMessage(condition: ViewerDaemonCondition) -> String {
         let displays = condition.virtualDisplays == 1
             ? "its virtual display" : "its \(condition.virtualDisplays) virtual displays"
-        var message = "macOS removes \(displays) when the process ends and may briefly rearrange "
-            + "your windows."
+        var message = "macOS removes \(displays) and may briefly rearrange your windows."
         if condition.liveSessions > 0 {
             let sessions = condition.liveSessions == 1
-                ? "1 session is" : "\(condition.liveSessions) sessions are"
-            message += " \(sessions) still running: their apps stay open and their windows move "
-                + "to your desktop."
+                ? "1 session's windows" : "Windows from \(condition.liveSessions) sessions"
+            message += " \(sessions) move to your desktop."
         }
-        return message + " SpaceO then starts again in version \(condition.viewerVersion)."
+        return message
     }
 }
 
@@ -443,16 +452,16 @@ struct ViewerDaemonRecovery: Sendable {
         switch condition.plan {
         case .restartWhenIdle:
             progress(condition.liveSessions == 0
-                ? "Restarting SpaceO…" : "Waiting for running sessions to finish…")
+                ? "Restarting…" : "Waiting for sessions to finish…")
             return startThisBuild(waitingForSessions: true)
         case .replaceBlockedDaemon:
-            progress("Asking SpaceO to remove its displays and stop…")
+            progress("Stopping SpaceO…")
             let stop = environment.runHelper(["daemon", "stop", "--operator", "--json"])
             guard stop.succeeded else {
                 // Ending the process is the remedy for one case only: an owner that cannot
                 // retire the displays it still holds.
                 return .refused(
-                    "SpaceO would not stop on its own: \(stop.summary)",
+                    "SpaceO wouldn't stop: \(ViewerDisplaySafety.concise(stop.summary))",
                     canEndProcess: condition.pid != nil && condition.virtualDisplays > 0)
             }
             return clearAndStart(condition)
@@ -463,30 +472,27 @@ struct ViewerDaemonRecovery: Sendable {
     func endProcess(_ condition: ViewerDaemonCondition) -> ViewerRecoveryOutcome {
         guard let pid = condition.pid,
               let process = environment.daemonProcess(pid, condition.startedAt) else {
-            return .failed("The running service could not be identified exactly, so nothing was "
-                + "ended.")
+            return .failed("Couldn't identify SpaceO's process. Nothing was ended.")
         }
-        progress("Checking that this Mac has settled…")
+        progress("Checking this Mac…")
         let health = environment.sampleHostHealth()
         guard health.state == .ready else {
-            return .failed("This Mac has not settled (\(Self.describe(health))), so nothing was "
-                + "ended. Close some apps and try again.")
+            return .failed("This Mac is busy (\(Self.describe(health))). Nothing was ended.")
         }
         guard environment.isAlive(process) else {
-            progress("The service had already exited.")
+            progress("SpaceO had already exited.")
             return clearAndStart(condition)
         }
-        progress("Ending the SpaceO service (pid \(process.pid))…")
+        progress("Ending SpaceO (pid \(process.pid))…")
         _ = environment.signal(process, SIGTERM)
         if !waitForExit(process) {
             // An older daemon turns SIGTERM into the same stop it just refused.
             _ = environment.signal(process, SIGKILL)
             guard waitForExit(process) else {
-                return .failed("The SpaceO service (pid \(process.pid)) did not exit. Nothing "
-                    + "else was changed.")
+                return .failed("SpaceO (pid \(process.pid)) didn't exit. Nothing else changed.")
             }
         }
-        progress("Waiting for macOS to remove its virtual displays…")
+        progress("Removing displays…")
         var waited: TimeInterval = 0
         while environment.spaceODisplaysOnline() > 0, waited < Self.displayRemovalWait {
             environment.sleep(Self.pollInterval)
@@ -510,9 +516,9 @@ struct ViewerDaemonRecovery: Sendable {
         if condition.safety.isHostHealthLatch {
             if condition.supervisedByLaunchd {
                 // launchd restarts the daemon at once and it takes the journal lock again.
-                uncleared = "launchd restarted SpaceO before the precaution could be cleared"
+                uncleared = "launchd restarted SpaceO first"
             } else {
-                progress("Clearing the precaution (takes about ten seconds)…")
+                progress("Clearing the block…")
                 let clear = environment.runHelper(
                     ["safety", "clear-host-health", "--operator", "--json"])
                 if !clear.succeeded { uncleared = clear.summary }
@@ -523,7 +529,7 @@ struct ViewerDaemonRecovery: Sendable {
         guard case .stillBlocked = outcome, let uncleared, !uncleared.isEmpty else {
             return outcome
         }
-        return .stillBlocked(outcome.message + " Clearing it was refused: \(uncleared)")
+        return .stillBlocked(outcome.message + " Couldn't clear it: \(uncleared)")
     }
 
     private func startThisBuild(waitingForSessions: Bool) -> ViewerRecoveryOutcome {
@@ -533,17 +539,17 @@ struct ViewerDaemonRecovery: Sendable {
         }
         let restart = environment.runHelper(arguments)
         guard restart.succeeded else {
-            return .refused("SpaceO did not restart: \(restart.summary)", canEndProcess: false)
+            return .refused("SpaceO didn't restart: \(restart.summary)", canEndProcess: false)
         }
         guard let running = environment.daemonStatus() else {
-            return .failed("SpaceO was started but is not answering yet. Check again in a moment.")
+            return .failed("SpaceO started but isn't answering yet.")
         }
         let safety = ViewerDisplaySafety.evaluate(running)
         if safety.isBlocked {
-            return .stillBlocked("SpaceO \(running.version) is running, but it still refuses "
-                + "display changes" + (safety.daemonReason.map { " (\($0))." } ?? "."))
+            return .stillBlocked("SpaceO \(running.version) still blocks display changes"
+                + (safety.shortReason.map { " (\($0))." } ?? "."))
         }
-        return .recovered("SpaceO \(running.version) is running and can change displays again.")
+        return .recovered("SpaceO \(running.version) is running.")
     }
 
     static func describe(_ health: DisplayHostHealthReport) -> String {

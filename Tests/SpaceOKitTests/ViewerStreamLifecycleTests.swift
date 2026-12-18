@@ -676,7 +676,7 @@ final class ViewerStreamLifecycleTests: XCTestCase {
         // Silence.
         let stalled = model.streamHealth(now: sampled.addingTimeInterval(7.2))
         XCTAssertEqual(stalled.status, .stalled(secondsSinceUpdate: 7))
-        XCTAssertEqual(stalled.statusText, "Stalled · last update 7s ago")
+        XCTAssertEqual(stalled.statusText, "Stalled · 7s")
         XCTAssertTrue(stalled.isStalled)
 
         // A restart clears the bookkeeping for the new generation.
@@ -699,7 +699,7 @@ final class ViewerStreamLifecycleTests: XCTestCase {
             liveSince: now.addingTimeInterval(-60), recentFrames: [], now: now)
         XCTAssertEqual(heartbeatOnly.status, .live)
         XCTAssertEqual(heartbeatOnly.framesPerSecond, 0)
-        XCTAssertTrue(heartbeatOnly.tooltip.contains("not changed"))
+        XCTAssertTrue(heartbeatOnly.tooltip.contains("no recent changes"))
         let frames = (0..<60).map { now.addingTimeInterval(-Double($0) / 30) }
         let busy = ViewerStreamHealth.evaluate(
             state: .live, lastSampleAt: now, liveSince: now.addingTimeInterval(-60),

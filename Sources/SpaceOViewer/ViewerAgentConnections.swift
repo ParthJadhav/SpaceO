@@ -183,11 +183,11 @@ final class ViewerAgentConnections {
         var errorDescription: String? {
             switch self {
             case let .claudeNotFound(command):
-                "Couldn't find the `claude` command. Run this in a terminal instead: \(command)"
+                "`claude` not found. Run: \(command)"
             case let .commandFailed(command, status):
                 "`\(command)` exited with status \(status)."
             case .noConfigLocation:
-                "This client has no configuration file to write."
+                "No configuration file to write."
             }
         }
     }
@@ -227,7 +227,7 @@ final class ViewerAgentConnections {
                         ClaudeCodeRegistration.shellLine(command), process.terminationStatus)
                 }
             }
-            return "Connected. Start a new Claude Code session (or run /mcp) to use SpaceO."
+            return "Connected. Start a new Claude Code session."
         case .codex, .cursor, .claudeDesktop:
             guard let url = MCPClientConfig.configFileURL(for: client, home: home) else {
                 throw RegistrationError.noConfigLocation
@@ -238,7 +238,7 @@ final class ViewerAgentConnections {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try merged.write(to: url, atomically: true, encoding: .utf8)
-            return "Connected. Restart \(client.displayName) to pick up SpaceO."
+            return "Connected. Restart \(client.displayName)."
         }
     }
 }

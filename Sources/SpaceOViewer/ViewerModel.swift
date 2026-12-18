@@ -696,18 +696,18 @@ final class ViewerModel {
             alerts.append(ViewerHealthAlert(
                 id: "daemon-offline",
                 severity: .critical,
-                title: "SpaceO daemon is offline",
-                detail: daemonError ?? "No control-plane response is available.",
-                actionTitle: "Start daemon",
+                title: "SpaceO isn't running",
+                detail: daemonError ?? "",
+                actionTitle: "Start SpaceO",
                 action: .startDaemon
             ))
         } else if connectivity == .degraded {
             alerts.append(ViewerHealthAlert(
                 id: "daemon-degraded",
                 severity: .warning,
-                title: "Daemon connection is interrupted",
-                detail: daemonError ?? "The Viewer will continue retrying.",
-                actionTitle: "Retry now",
+                title: "Reconnecting",
+                detail: daemonError ?? "",
+                actionTitle: "Retry Now",
                 action: .refreshDaemon
             ))
         }
@@ -715,8 +715,8 @@ final class ViewerModel {
             alerts.append(ViewerHealthAlert(
                 id: "screen-recording",
                 severity: .critical,
-                title: "Display capture is blocked",
-                detail: "Grant Screen Recording permission to view agent sessions.",
+                title: "Can't see sessions",
+                detail: "Allow Screen Recording.",
                 actionTitle: "Open Settings",
                 action: .openScreenRecordingSettings
             ))
@@ -725,8 +725,8 @@ final class ViewerModel {
             alerts.append(ViewerHealthAlert(
                 id: "accessibility",
                 severity: .warning,
-                title: "Full control is unavailable",
-                detail: "Grant Accessibility permission to forward keyboard and pointer input.",
+                title: "Can't take control",
+                detail: "Allow Accessibility.",
                 actionTitle: "Open Settings",
                 action: .openAccessibilitySettings
             ))
@@ -769,9 +769,8 @@ final class ViewerModel {
             alerts.append(ViewerHealthAlert(
                 id: "daemon-accessibility",
                 severity: .critical,
-                title: "Agent computer use is blocked",
-                detail: "The daemon lacks Accessibility permission. Grant it to the terminal or "
-                    + "app that started the daemon, then restart the daemon.",
+                title: "Agents can't act",
+                detail: "SpaceO needs Accessibility.",
                 actionTitle: "Show Me How",
                 action: .guidePermission(.daemonAccessibility)
             ))
@@ -780,9 +779,8 @@ final class ViewerModel {
             alerts.append(ViewerHealthAlert(
                 id: "daemon-screen-recording",
                 severity: .warning,
-                title: "Agent screenshots are blocked",
-                detail: "The daemon lacks Screen Recording permission. Grant it to the terminal "
-                    + "or app that started the daemon, then restart the daemon.",
+                title: "Agents can't see",
+                detail: "SpaceO needs Screen Recording.",
                 actionTitle: "Show Me How",
                 action: .guidePermission(.daemonScreenRecording)
             ))
@@ -791,9 +789,9 @@ final class ViewerModel {
             alerts.append(ViewerHealthAlert(
                 id: "stream",
                 severity: .critical,
-                title: "Session stream failed",
+                title: "Live view stopped",
                 detail: message,
-                actionTitle: "Retry stream",
+                actionTitle: "Retry",
                 action: .retryStream
             ))
         }
@@ -807,7 +805,7 @@ final class ViewerModel {
                     severity: presentation.badge == .cleanupPending ? .critical : .warning,
                     title: "\(session.id): \(presentation.badge?.title ?? "Needs attention")",
                     detail: presentation.timingText
-                        ?? "Review the session ownership and runtime state.",
+                        ?? "",
                     actionTitle: presentation.badge == .reclaimable ? "Clean Up…" : "End Session…",
                     action: presentation.badge == .reclaimable
                         ? .reclaimSession(session.id)
@@ -819,9 +817,9 @@ final class ViewerModel {
             alerts.append(ViewerHealthAlert(
                 id: "recovery-\(session.id)",
                 severity: session.reclaimable == true ? .warning : .critical,
-                title: "\(session.id): detached recovery",
+                title: "\(session.id): left behind",
                 detail: session.recoveryBlockers?.map(\.message).joined(separator: "; ")
-                    ?? "The prior daemon left recoverable resources.",
+                    ?? "",
                 actionTitle: session.reclaimable == true ? "Clean Up…" : "Retry Cleanup…",
                 action: .reclaimSession(session.id)
             ))
@@ -1082,7 +1080,7 @@ final class ViewerModel {
 
         if (interactionEnabled || humanControlPauseInFlight) && !newPermissions.accessibility {
             releaseHumanControl(resumeAgents: true)
-            let warning = "Control disabled because Accessibility permission is unavailable."
+            let warning = "Control released: Accessibility was turned off."
             note = InputNote(text: warning, isWarning: true)
             accessibilityAnnouncement(warning)
         }
@@ -1206,7 +1204,7 @@ final class ViewerModel {
             viewerOwnedLeases.removeValue(forKey: failure.id)
             appendEvent(
                 severity: .warning,
-                title: "Viewer lease no longer accepted",
+                title: "Viewer lease rejected",
                 detail: failure.error,
                 sessionID: failure.id)
         }
@@ -1245,8 +1243,8 @@ final class ViewerModel {
         if previousConnectivity != .connected {
             appendEvent(
                 severity: .info,
-                title: "Daemon connected",
-                detail: "Session and display-pool telemetry are live."
+                title: "Connected",
+                detail: ""
             )
         }
         if let instanceID = poolResponse.daemon?.instanceID {
@@ -1259,8 +1257,8 @@ final class ViewerModel {
                 }
                 appendEvent(
                     severity: .warning,
-                    title: "Daemon restarted",
-                    detail: "A new daemon process answered; sessions from the previous one ended.")
+                    title: "SpaceO restarted",
+                    detail: "Earlier sessions ended.")
             }
             knownDaemonInstanceID = instanceID
         }
@@ -1269,8 +1267,8 @@ final class ViewerModel {
         for id in currentSessionIDs.subtracting(previousSessionIDs).sorted() {
             appendEvent(
                 severity: .info,
-                title: "Session appeared",
-                detail: "The daemon attached a new session.",
+                title: "Session started",
+                detail: "",
                 sessionID: id
             )
         }
@@ -1278,7 +1276,7 @@ final class ViewerModel {
             appendEvent(
                 severity: .warning,
                 title: "Session ended",
-                detail: "The session is no longer attached to this daemon.",
+                detail: "",
                 sessionID: id
             )
         }
@@ -1310,8 +1308,8 @@ final class ViewerModel {
         if previousDensity != infrastructure.configuredDensity, !infrastructure.displays.isEmpty {
             appendEvent(
                 severity: .info,
-                title: "Display density changed",
-                detail: "New displays host \(infrastructure.configuredDensity) session(s)."
+                title: "Sharing changed",
+                detail: "\(infrastructure.configuredDensity) per new display."
             )
         }
 
@@ -1464,7 +1462,7 @@ final class ViewerModel {
     func startDaemon() {
         guard connectivity != .connected, ViewerPreviewScenario.current == nil else { return }
         guard let executable = ViewerDaemonExecutable.resolve() else {
-            daemonError = "The SpaceO daemon helper is not available in this build."
+            daemonError = "This build has no SpaceO helper."
             appendEvent(
                 severity: .critical,
                 title: "Daemon could not start",
@@ -1486,8 +1484,8 @@ final class ViewerModel {
             connectivity = .connecting
             appendEvent(
                 severity: .info,
-                title: "Starting daemon",
-                detail: "Waiting for the SpaceO control socket."
+                title: "Starting SpaceO",
+                detail: ""
             )
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 self?.refreshControlPlane(afterMutation: true)
@@ -1515,8 +1513,8 @@ final class ViewerModel {
                     self?.connectivity = .disconnected
                     self?.appendEvent(
                         severity: .warning,
-                        title: "Daemon stopped",
-                        detail: "All daemon-owned sessions were asked to clean up."
+                        title: "SpaceO stopped",
+                        detail: ""
                     )
                 }
             } catch {
@@ -1552,8 +1550,8 @@ final class ViewerModel {
                     )
                     self?.appendEvent(
                         severity: .info,
-                        title: "Display density updated",
-                        detail: "New displays will host \(count) session(s)."
+                        title: "Sharing changed",
+                        detail: "\(count) per new display."
                     )
                 }
             } catch {
@@ -1648,7 +1646,7 @@ final class ViewerModel {
     func setSessionPaused(_ id: String, paused: Bool) {
         guard canChangeAgentPause else {
             note = InputNote(
-                text: "Release Input and wait for the Control transition to finish before changing agent pause state.",
+                text: "Release control first.",
                 isWarning: true)
             return
         }
@@ -1663,8 +1661,7 @@ final class ViewerModel {
                         severity: .info,
                         title: paused ? "Agent paused" : "Agent resumed",
                         detail: paused
-                            ? "Human input has priority; agent input commands are refused."
-                            : "Agent input commands are accepted again.",
+                            ? "Agent input is refused." : "Agent input is accepted.",
                         sessionID: id)
                     self?.refreshControlPlane(afterMutation: true)
                 }
@@ -1692,13 +1689,13 @@ final class ViewerModel {
         }
         guard pendingHandoff == nil else {
             note = InputNote(
-                text: "Send or skip the hand-back note before taking Control again.",
+                text: "Finish the hand-back note first.",
                 isWarning: true)
             return
         }
         guard !humanControlPauseInFlight, humanControlResumesInFlight == 0,
               !agentPauseChangeInFlight else {
-            note = InputNote(text: "Finishing the previous Control transition. Try again in a moment.",
+            note = InputNote(text: "Still switching. Try again.",
                 isWarning: true)
             return
         }
@@ -1771,12 +1768,12 @@ final class ViewerModel {
                     self.sessionsAwaitingHuman.formUnion(askedForHelp.intersection(pausedIDs))
                     self.interactionEnabled = true
                     self.note = InputNote(
-                        text: "Agent input paused while you have Control.",
+                        text: "Agent paused.",
                         isWarning: false)
                     self.appendEvent(
                         severity: .info,
-                        title: "Human control took priority",
-                        detail: "Paused agent input for \(pausedIDs.joined(separator: ", ")).")
+                        title: "You took control",
+                        detail: "Paused \(pausedIDs.joined(separator: ", ")).")
                     self.refreshControlPlane(afterMutation: true)
                 }
             } catch {
@@ -1793,9 +1790,8 @@ final class ViewerModel {
                 }
                 let reportedFailure: Error = rollbackFailures.isEmpty ? takeoverFailure :
                     SpaceOError.badRequest(
-                        "\(takeoverFailure.localizedDescription) Agent input may still be paused: " +
-                        rollbackFailures.joined(separator: "; ") +
-                        ". Use Resume for these sessions when the daemon is reachable.")
+                        "\(takeoverFailure.localizedDescription) Agents may still be paused: " +
+                        rollbackFailures.joined(separator: "; ") + ". Resume them manually.")
                 await MainActor.run { [weak self] in
                     self?.humanControlPauseInFlight = false
                     self?.recordControlPlaneActionFailure("Control unavailable", error: reportedFailure)
@@ -1903,8 +1899,7 @@ final class ViewerModel {
             appendEvent(
                 severity: .warning,
                 title: "Still waiting for you",
-                detail: "\(title) asked for help and stays paused. Take Control again, or use "
-                    + "Resume Agent to let it continue without you.",
+                detail: "\(title) stays paused.",
                 sessionID: id)
         }
     }
@@ -1936,9 +1931,8 @@ final class ViewerModel {
                     self?.recordControlPlaneActionFailure(
                         "Agent resume failed",
                         error: SpaceOError.badRequest(
-                            "Agent input may still be paused: " +
-                            resumeFailures.joined(separator: "; ") +
-                            ". Use Resume Agent for these sessions when the daemon is reachable."))
+                            "Agents may still be paused: " +
+                            resumeFailures.joined(separator: "; ") + ". Resume them manually."))
                 }
             }
         }
@@ -1967,8 +1961,9 @@ final class ViewerModel {
         sessionID: String? = nil,
         subject: ViewerActionFailure.Subject? = nil
     ) {
-        daemonError = error.localizedDescription
-        note = InputNote(text: error.localizedDescription, isWarning: true)
+                daemonError = error.localizedDescription
+        // The card above the window carries the refusal; a second copy in the canvas bar
+        // only repeated the daemon's words under it.
         actionFailure = ViewerActionFailure(
             title: title,
             detail: error.localizedDescription,
@@ -2056,7 +2051,7 @@ final class ViewerModel {
         }
 
         guard permissions.screenRecording else {
-            let message = "Screen Recording permission is required to stream this display."
+            let message = "Allow Screen Recording to see this display."
             streamState = .failed(message)
             streamError = message
             note = InputNote(text: message, isWarning: true)
@@ -2236,17 +2231,17 @@ final class ViewerModel {
     }
 
     func handleUnexpectedStreamStop(_ error: Error?) {
-        let detail = error?.localizedDescription ?? "the capture ended unexpectedly"
+        let detail = error?.localizedDescription ?? "capture ended"
         transitionToUnavailableStream(
             errorText: "stream stopped: \(detail)",
-            warningReason: "the live stream stopped: \(detail)"
+            warningReason: "live view stopped: \(detail)"
         )
     }
 
     func handleStreamStartFailure(_ error: Error) {
         transitionToUnavailableStream(
             errorText: error.localizedDescription,
-            warningReason: "the live stream failed to start: \(error.localizedDescription)"
+            warningReason: "live view failed: \(error.localizedDescription)"
         )
     }
 
@@ -2255,7 +2250,7 @@ final class ViewerModel {
         releaseHumanControl(resumeAgents: true)
         streamState = .failed(errorText)
         streamError = errorText
-        let prefix = hadControl ? "Control disabled because " : "Control unavailable because "
+        let prefix = hadControl ? "Control released: " : "Can't take control: "
         let warning = prefix + warningReason + "."
         note = InputNote(text: warning, isWarning: true)
         accessibilityAnnouncement(warning)

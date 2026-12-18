@@ -29,7 +29,7 @@ struct PermissionGuideSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 14) {
-                step(1, "Open Privacy & Security in System Settings.") {
+                step(1, "Open Privacy & Security.") {
                     Button("Open System Settings") { model.openSettings(for: kind) }
                         .buttonStyle(.borderedProminent)
                 }
@@ -38,8 +38,7 @@ struct PermissionGuideSheet: View {
                         Button("Show App in Finder") {
                             NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
                         }
-                        .help("If it isn't listed, click + in System Settings and choose it, or drag "
-                              + "it into the list.")
+                        .help("Not listed? Click + and choose it.")
                     }
                 }
                 step(3, afterText) {
@@ -72,7 +71,7 @@ struct PermissionGuideSheet: View {
                         .font(.callout.weight(.semibold))
                 } else {
                     ProgressView().controlSize(.small)
-                    Text("Waiting for the permission…")
+                    Text("Waiting…")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -93,12 +92,12 @@ struct PermissionGuideSheet: View {
 
     private var afterText: String {
         if kind.needsRelaunch {
-            return "Quit and reopen the Viewer. macOS applies Screen Recording from the next launch."
+            return "Quit and reopen the Viewer."
         }
         if kind.isViewerPermission {
-            return "That's it. The Viewer notices within a couple of seconds."
+            return "Done. The Viewer picks it up."
         }
-        return "Restart the SpaceO daemon so it picks up the change."
+        return "Restart SpaceO."
     }
 
     private func step<Accessory: View>(_ number: Int, _ text: String,

@@ -171,7 +171,7 @@ private struct OfflineView: View {
                 .padding(.bottom, 4)
             Text("SpaceO isn't running")
                 .font(.title2.weight(.semibold))
-            Text("Start it to see your agents' sessions live and step in when they need you.")
+            Text("Start it to watch your agents.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -205,7 +205,7 @@ private struct NoSessionsView: View {
             Text("What would you like to work on?")
                 .font(.system(size: 26, weight: .semibold))
                 .multilineTextAlignment(.center)
-            Text("Start with an app, or connect an AI agent. Its screen will appear here.")
+            Text("Open an app or connect an agent.")
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -356,29 +356,27 @@ private struct WorkspaceHeader: View {
         .buttonStyle(WorkspaceActionStyle(secondary: true))
         .disabled(!model.canChangeAgentPause)
         .help(!model.canChangeAgentPause
-              ? "Release control before pausing or resuming the agent"
-              : paused ? "Let the agent continue (⇧⌘P)" : "Stop the agent's input for now (⇧⌘P)")
+              ? "Release control first"
+              : paused ? "Resume the agent (⇧⌘P)" : "Pause the agent (⇧⌘P)")
     }
 
     private var controlHelp: String {
         if model.interactionEnabled {
-            return "Hand the session back to the agent. "
-                + "\(ViewerControlPolicy.localExitDescription) always works."
+            return "Hand back to the agent (\(ViewerControlPolicy.localExitDescription))"
         }
         if !model.controlAvailable {
             if !model.permissions.screenRecording || !model.permissions.accessibility {
-                return "The Viewer needs Screen Recording and Accessibility permission first."
+                return "Needs Screen Recording and Accessibility"
             }
             if model.selected?.isSpaceO == false {
-                return "Physical displays are view-only."
+                return "View only"
             }
             if model.selected != nil && !model.controlTargetAvailable {
-                return "Wait for an agent session on this display."
+                return "No session on this display"
             }
             return "Waiting for the live view."
         }
-        return "Use your own mouse and keyboard in this session. The agent pauses until you "
-            + "release control (⇧⌘I)."
+        return "Drive this session yourself (⇧⌘I)"
     }
 }
 
@@ -468,7 +466,7 @@ private struct NoticeStack: View {
                     NoticeCard(
                         tint: .orange, systemImage: "lock.shield",
                         title: "Allow Accessibility to take control",
-                        message: "Without it you can watch a session, but not drive it."
+                        message: nil
                     ) {
                         Button("Allow…") { model.guidePermission(.accessibility) }
                             .buttonStyle(WorkspaceActionStyle())
@@ -567,14 +565,11 @@ struct SessionCanvas: View {
                     .foregroundStyle(.white.opacity(0.6))
                 Text("Allow Screen Recording to see this session")
                     .font(.headline)
-                Text("macOS shows the Viewer an agent's screen only with Screen Recording "
-                     + "permission"
-                     + (model.permissions.accessibility ? "." : ", and lets you drive it only "
-                        + "with Accessibility."))
-                    .font(.callout)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 380)
+                                if !model.permissions.accessibility {
+                    Text("Taking control also needs Accessibility.")
+                        .font(.callout)
+                        .foregroundStyle(.white.opacity(0.7))
+                }
                 Button("Allow Screen Recording…") { model.guidePermission(.screenRecording) }
                     .buttonStyle(WorkspaceActionStyle())
                     .controlSize(.large)
@@ -766,7 +761,7 @@ private struct ControlIntroCard: View {
         VStack(spacing: 14) {
             Text("You're in control")
                 .font(.system(size: 22, weight: .bold))
-            Text("Your mouse and keyboard drive this session now. The agent waits until you're done.")
+            Text("The agent waits until you're done.")
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .opacity(0.85)
@@ -954,7 +949,7 @@ private struct CanvasFooter: View {
                 .controlSize(.small)
                 .fixedSize()
                 .disabled(!model.canSwitchCanvasMode)
-                .help("Show only this session, or every session sharing its display")
+                .help("This session or its whole display")
             }
             Divider().frame(height: 18)
             ZoomControl()
@@ -1063,7 +1058,7 @@ private struct ConsoleToolbar: ToolbarContent {
                 Button { model.saveScreenshot() } label: {
                     Label("Screenshot", systemImage: "camera")
                 }
-                .help("Save a screenshot of what the canvas shows (⇧⌘S)")
+                .help("Save a screenshot (⇧⌘S)")
                 .disabled(model.selected == nil)
                 Button {
                     MiniMonitorController.shared.setVisible(!model.miniMonitorVisible, model: model)
@@ -1071,7 +1066,7 @@ private struct ConsoleToolbar: ToolbarContent {
                     Label(model.miniMonitorVisible ? "Hide Mini Monitor" : "Show Mini Monitor",
                           systemImage: model.miniMonitorVisible ? "pip.exit" : "pip.enter")
                 }
-                .help("Keep a small live view above your other windows (⌥⌘M)")
+                .help("Mini Monitor (⌥⌘M)")
                 moreMenu
             }
         }

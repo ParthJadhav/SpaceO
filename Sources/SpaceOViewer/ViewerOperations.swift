@@ -105,16 +105,11 @@ enum ViewerHealthAction: Equatable, Sendable {
     var confirmationMessage: String {
         switch self {
         case .removeDisplay:
-            "Every session on this virtual display ends, and SpaceO quits the apps it opened "
-                + "for them. Unsaved work in those apps is lost. A new display is created the next "
-                + "time an agent needs one."
+            "Its sessions end and their apps quit. Unsaved work is lost."
         case .reclaimSession:
-            "SpaceO will quit the apps it launched for this session, remove its leftover "
-                + "windows and display state, and forget it. Unsaved work in those apps is lost. "
-                + "Other sessions and the daemon keep running."
+            "Its leftover apps quit. Unsaved work is lost."
         default:
-            "SpaceO quits the apps it opened for this session and frees its space on the "
-                + "virtual display. Unsaved work in those apps is lost. Other sessions keep running."
+            "Its apps quit. Unsaved work is lost."
         }
     }
 }

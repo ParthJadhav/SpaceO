@@ -36,7 +36,7 @@ struct ViewerSessionStatus: Equatable, Sendable {
         if breached || session.lifecycleReason?.lowercased().contains("breach") == true {
             return ViewerSessionStatus(
                 kind: .breach, title: "Isolation breach",
-                detail: "An isolation check failed for this session. Review it before continuing.")
+                detail: "An isolation check failed.")
         }
         if let reason = ViewerAttention.reason(session) {
             return ViewerSessionStatus(kind: .needsYou, title: "Needs you", detail: reason)
@@ -44,17 +44,17 @@ struct ViewerSessionStatus: Equatable, Sendable {
         if controlled {
             return ViewerSessionStatus(
                 kind: .youHaveControl, title: "You're in control",
-                detail: "The agent is paused until you release control.")
+                detail: "The agent is paused.")
         }
         if session.teardownPending {
             return ViewerSessionStatus(
                 kind: .cleaningUp, title: "Cleaning up",
-                detail: "Quitting its apps and freeing the display.")
+                detail: "Quitting its apps.")
         }
         if session.reclaimable == true || session.abandoned == true {
             return ViewerSessionStatus(
                 kind: .abandoned, title: "Abandoned",
-                detail: "Its agent disconnected. Clean it up or wait for the agent to return.")
+                detail: "Its agent disconnected.")
         }
         if session.inputPaused == true {
             return ViewerSessionStatus(
