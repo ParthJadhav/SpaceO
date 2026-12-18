@@ -24,6 +24,23 @@ Status definitions:
 
 ## Active milestone
 
+### December 18 Viewer hid a refused display removal
+
+- In verification — Viewer 1.1.0 sent two operator `pool.remove` requests to the
+  latched 1.0.9 daemon above. Both were refused with the swap-activity reason. The
+  Viewer kept the refusal in fields that the next successful poll or stream restart
+  cleared, and showed only the version notice. It never read `displaySafety` or
+  `hostHealth`.
+- The follow-up keeps a refused operator action until it is dismissed or resolved,
+  shows it on every route, and derives one banner from the daemon's own safety state.
+  Removal against a blocked daemon opens the recovery sheet instead of a confirmation.
+- Recovery runs the bundled CLI: restart when idle for an outdated daemon; stop,
+  `safety clear-host-health`, then start for a blocked one. Ending the owner process
+  is offered only after a refused stop that strands a display. It needs a confirmation,
+  an exact process identity and a fresh settled health sample. It has unit coverage
+  only: no live run has ended a daemon through the Viewer.
+  See [display safeguards](docs/DISPLAY_SAFETY.md).
+
 ### December 17 attached display blocked by page-ins
 
 - In verification — an installed 1.0.9 daemon reported 5,572 swap-ins, zero swap-outs

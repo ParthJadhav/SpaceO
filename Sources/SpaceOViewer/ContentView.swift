@@ -65,6 +65,8 @@ struct ContentView: View {
                     PermissionGuideSheet(kind: kind) { model.permissionGuide = nil }
                 case .walkthrough:
                     FirstSessionWalkthrough(presentation: .sheet) { model.dismissWalkthrough() }
+                case .recovery:
+                    DaemonRecoverySheet()
                 }
             }
             .onAppear { presentedSheet = sheet }
@@ -111,6 +113,19 @@ private struct DetailView: View {
     @Environment(ViewerModel.self) private var model
 
     var body: some View {
+        VStack(spacing: 0) {
+            // The workspace places its own stack under the session's heading. Everywhere else
+            // (Settings, the welcome screen) a refused action or a stopped daemon used to have
+            // nowhere to appear at all.
+            if model.settingsPane != nil || model.canvasTitle == nil {
+                NoticeStack(scope: .app)
+            }
+            route
+        }
+        .background(WorkspaceBackdrop())
+    }
+
+    private var route: some View {
         Group {
             if let pane = model.settingsPane {
                 SettingsView(pane: pane)
@@ -369,23 +384,63 @@ private struct WorkspaceHeader: View {
 
 /// Every message that should interrupt the person, in one consistent stack above the canvas.
 private struct NoticeStack: View {
+    enum Scope {
+        /// Above a session or display: everything, including what concerns that canvas.
+        case workspace
+        /// Above Settings and the welcome screen: the daemon and refused actions only. Being
+        /// offline has its own full screen there.
+        case app
+    }
+
     @Environment(ViewerModel.self) private var model
+    var scope: Scope = .workspace
 
     var body: some View {
-        let banners = model.workspaceBanners
+        let condition = model.daemonCondition
+        let failure = model.actionFailure
+        // A refused display change already says why SpaceO stopped and offers the way out;
+        // the standing banner would repeat it word for word underneath.
+        let failureExplainsStop = failure?.remedy(for: condition) == .recover
+        let banners = model.workspaceBanners.filter {
+            if $0.kind == .blocked, failureExplainsStop { return false }
+            return scope == .workspace || ($0.kind != .offline && $0.kind != .reconnecting)
+        }
         // Missing Screen Recording is explained on the canvas itself, where the picture would
         // be; the card is for the one permission the canvas cannot speak for.
-        let permissionsMissing = model.permissions.screenRecording && !model.permissions.accessibility
-        let helpRequest = helpRequestSession
+        let permissionsMissing = scope == .workspace
+            && model.permissions.screenRecording && !model.permissions.accessibility
+        let helpRequest = scope == .workspace ? helpRequestSession : nil
         let streamError: String? = {
-            if case let .failed(error) = model.streamState, model.permissions.screenRecording {
+            if scope == .workspace, case let .failed(error) = model.streamState,
+               model.permissions.screenRecording {
                 return error
             }
             return nil
         }()
 
-        if !banners.isEmpty || permissionsMissing || helpRequest != nil || streamError != nil {
+        if !banners.isEmpty || permissionsMissing || helpRequest != nil || streamError != nil
+            || failure != nil {
             VStack(spacing: 8) {
+                if let failure {
+                    NoticeCard(
+                        tint: .orange, systemImage: "exclamationmark.triangle.fill",
+                        title: failure.title, message: failure.message(for: condition)
+                    ) {
+                        switch failure.remedy(for: condition) {
+                        case .recover:
+                            Button("Recover…") { model.presentRecovery() }
+                                .buttonStyle(.borderedProminent)
+                        case .retry:
+                            Button("Try Again…") { model.retryActionFailure() }
+                        case .none:
+                            EmptyView()
+                        }
+                        Button("Dismiss") { model.dismissActionFailure() }
+                    }
+                    // The daemon's own words stay one hover away when a plainer explanation
+                    // is shown in their place.
+                    .help(failure.detail)
+                }
                 if let session = helpRequest, let reason = ViewerAttention.reason(session) {
                     NoticeCard(
                         tint: ViewerStyle.attention, systemImage: "hand.raised.fill",
@@ -397,13 +452,15 @@ private struct NoticeStack: View {
                     NoticeCard(
                         tint: ViewerStyle.severityColor(banner.severity),
                         systemImage: ViewerStyle.severitySymbol(banner.severity),
-                        title: banner.text
+                        title: banner.text, message: banner.detail
                     ) {
                         switch banner.kind {
                         case .offline: Button("Start SpaceO") { model.startDaemon() }
                         case .reconnecting: Button("Retry Now") { model.refreshControlPlane() }
                         case .restarted: Button("Dismiss") { model.dismissDaemonRestartBanner() }
-                        case .draining, .outdated: EmptyView()
+                        case .blocked: Button("Recover…") { model.presentRecovery() }
+                        case .outdated: Button("Restart…") { model.presentRecovery() }
+                        case .draining, .paused: EmptyView()
                         }
                     }
                 }

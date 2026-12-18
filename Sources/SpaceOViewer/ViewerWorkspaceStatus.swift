@@ -94,16 +94,23 @@ struct ViewerStreamHealth: Equatable, Sendable {
 // MARK: - Workspace banner
 
 /// One line above the canvas about the daemon itself: offline, reconnecting, draining for a
-/// restart, a different version from this Viewer, or restarted underneath the Viewer. Derived
-/// purely from what the control plane last said, so it cannot drift from the navigator.
+/// restart, refusing display changes, a different version from this Viewer, or restarted
+/// underneath the Viewer. Derived purely from what the control plane last said, so it cannot
+/// drift from the navigator.
 struct ViewerWorkspaceBanner: Equatable, Identifiable, Sendable {
     enum Kind: String, Sendable {
         case offline, reconnecting, restarted, draining, outdated
+        /// The daemon refuses display changes until it is recovered.
+        case blocked
+        /// The daemon refuses display changes for now and resumes by itself.
+        case paused
     }
 
     let kind: Kind
     let severity: ViewerEventSeverity
     let text: String
+    /// A sentence or two under the headline; nil when the headline says it all.
+    var detail: String?
 
     var id: String { kind.rawValue }
     var dismissible: Bool { kind == .restarted }
@@ -112,8 +119,11 @@ struct ViewerWorkspaceBanner: Equatable, Identifiable, Sendable {
         connectivity: ViewerConnectivityState,
         daemon: DaemonRuntimeInfo?,
         daemonRestarted: Bool,
-        viewerVersion: String = SpaceOVersion.current
+        viewerVersion: String = SpaceOVersion.current,
+        condition: ViewerDaemonCondition? = nil
     ) -> [ViewerWorkspaceBanner] {
+        let condition = condition ?? ViewerDaemonCondition.evaluate(
+            daemon: daemon, liveSessions: 0, virtualDisplays: 0, viewerVersion: viewerVersion)
         switch connectivity {
         case .disconnected:
             return [ViewerWorkspaceBanner(
@@ -141,13 +151,24 @@ struct ViewerWorkspaceBanner: Equatable, Identifiable, Sendable {
                 text: "The daemon is draining for a restart: running sessions continue, new "
                     + "sessions are refused until it comes back."))
         }
-        if let running = daemon?.version,
-           !running.isEmpty, running != viewerVersion {
-            let shown = String(running.prefix(40))
+        // A stop explains itself and, when the daemon is also out of date, says so in the same
+        // breath: two cards used to bury the reason an action failed under a version notice.
+        switch condition.safety {
+        case .blocked:
+            result.append(ViewerWorkspaceBanner(
+                kind: .blocked, severity: .critical,
+                text: condition.title, detail: condition.explanation))
+        case .paused:
+            result.append(ViewerWorkspaceBanner(
+                kind: .paused, severity: .warning,
+                text: condition.title, detail: condition.explanation))
+        case .ready:
+            break
+        }
+        if !condition.safety.isBlocked, let versionNote = condition.versionNote {
             result.append(ViewerWorkspaceBanner(
                 kind: .outdated, severity: .warning,
-                text: "The running SpaceO daemon is \(shown); this Viewer is \(viewerVersion) — "
-                    + "restart it with `spaceo daemon restart --operator`"))
+                text: ViewerDaemonCondition.outdatedTitle, detail: versionNote))
         }
         return result
     }

@@ -322,6 +322,24 @@ routine reset. Recovery does not change the swap rule: any swap-out, or more tha
 swap-in pages in one interval, still refuses work. Recovering an idle latch does not allow live-owner teardown through an unhealthy
 host, and no command automatically kills an owner to make recovery possible.
 
+SpaceO Viewer reads `displaySafety` and `hostHealth` from the daemon. It shows a blocked or
+paused daemon above every screen and keeps a refused operator action visible until it is
+dismissed or no longer applies. **Recover** runs the CLI bundled in the Viewer: for an
+outdated daemon, `daemon restart --operator`; for a blocked one, `daemon stop --operator`,
+then `safety clear-host-health --operator` for a host-health latch, then a start. The clear
+keeps every requirement above. A connected MCP client can start a daemon during it, and a
+supervised daemon is restarted by launchd before it; the Viewer then reports the retained
+latch and the command to run. The Viewer never clears another failure class.
+
+A blocked daemon that still owns a display refuses to stop. Only then does the Viewer offer
+**End Service**, which is the operator termination described above and not a watchdog. It
+requires a second confirmation that names what macOS will do to the displays and to any
+running session. It also requires a process the Viewer can identify exactly (pid, kernel
+start time matching the daemon's report, executable name) and a fresh read-only health
+sample with state `ready`. The run samples again before it signals. It sends `SIGTERM`,
+waits ten seconds, then sends `SIGKILL`. It never starts by itself, never retries, and
+refuses while this Mac has not settled.
+
 Release qualification requires the complete live and computer-use gates in
 [RELEASE_POLICY.md](RELEASE_POLICY.md) for the candidate source.
 

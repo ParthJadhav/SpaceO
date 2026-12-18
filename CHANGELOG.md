@@ -12,6 +12,22 @@ All notable user-visible changes are recorded here. SpaceO follows
   screen attached and prevent SpaceO from quitting. With a verified screen and no swap-outs,
   SpaceO pauses work until two quiet intervals pass. Idle cleanup then resumes. This change
   preserves existing safety blocks and the checks before every display change.
+- In SpaceO Viewer, **Remove Display** could be confirmed and appear to do nothing. When
+  SpaceO refused, the reason showed for about two seconds and the next status update erased
+  it. A refused action now stays above the window, in Settings too, until you dismiss it
+  or it no longer applies.
+- The Viewer did not show when SpaceO had stopped changing displays as a precaution. It
+  now says so, with the reason, and says when the running service is an older version
+  that cannot resume. **Remove Display** opens that explanation when removal cannot work.
+
+### Added
+
+- **Recover** in the Viewer restarts SpaceO into the Viewer's version. For a stopped
+  service it asks SpaceO to remove its displays and stop, clears the precaution once the
+  Mac has settled, and starts it again. If the service cannot stop because it still holds
+  a display, the Viewer explains why and offers **End Service**. That needs a second
+  confirmation and a fresh check that the Mac has settled. The older "restart it with
+  `spaceo daemon restart --operator`" notice is now a **Restart** button.
 
 ## [1.1.0] - 2026-12-17
 

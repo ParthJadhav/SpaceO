@@ -344,6 +344,17 @@ final class ViewerModel {
     private(set) var infrastructure = ViewerInfrastructureSnapshot()
     private(set) var events: [ViewerEvent] = []
     private(set) var daemonError: String?
+    /// The last operator action the daemon refused. Unlike `note` and `daemonError`, a
+    /// successful status poll does not clear it; see `ViewerActionFailure`.
+    var actionFailure: ViewerActionFailure?
+    /// The recovery sheet's state. A run continues if the sheet is closed.
+    var recovery = ViewerRecoveryState()
+    var recoveryPresented = false
+    /// Until when a new daemon process is the one a recovery here asked for, and so is not
+    /// announced as a surprise restart.
+    @ObservationIgnored var expectedDaemonRestartUntil: Date?
+    @ObservationIgnored lazy var recoveryEnvironment =
+        ViewerRecoveryEnvironment.production(transport: daemonTransport)
     private(set) var screenshotResult: ViewerScreenshotResult?
     /// When the running capture was last re-cropped in place, for the brief "tile moved" cue.
     private(set) var tileMovedAt: Date?
@@ -720,6 +731,40 @@ final class ViewerModel {
                 action: .openAccessibilitySettings
             ))
         }
+        if connectivity == .connected {
+            let condition = daemonCondition
+            switch condition.safety {
+            case .blocked:
+                alerts.append(ViewerHealthAlert(
+                    id: "display-safety",
+                    severity: .critical,
+                    title: condition.title,
+                    detail: condition.explanation,
+                    actionTitle: "Recover…",
+                    action: .recoverDaemon
+                ))
+            case .paused:
+                alerts.append(ViewerHealthAlert(
+                    id: "display-safety",
+                    severity: .warning,
+                    title: condition.title,
+                    detail: condition.explanation,
+                    actionTitle: nil,
+                    action: nil
+                ))
+            case .ready:
+                if let versionNote = condition.versionNote {
+                    alerts.append(ViewerHealthAlert(
+                        id: "daemon-outdated",
+                        severity: .warning,
+                        title: ViewerDaemonCondition.outdatedTitle,
+                        detail: versionNote,
+                        actionTitle: "Restart…",
+                        action: .recoverDaemon
+                    ))
+                }
+            }
+        }
         if infrastructure.daemon?.accessibilityGranted == false {
             alerts.append(ViewerHealthAlert(
                 id: "daemon-accessibility",
@@ -787,7 +832,12 @@ final class ViewerModel {
     /// The entry point for every button that offers a health or maintenance action. Anything
     /// that quits apps waits in `pendingConfirmation` for the person's answer; the rest runs.
     func request(_ action: ViewerHealthAction) {
-        if action.requiresConfirmation {
+        if case .removeDisplay = action, connectivity == .connected,
+           daemonCondition.safety.isBlocked {
+            // The daemon has already said it will refuse. Asking "are you sure?" for something
+            // that cannot happen ends in an error; explain and offer the way out instead.
+            presentRecovery()
+        } else if action.requiresConfirmation {
             pendingConfirmation = action
         } else {
             perform(action)
@@ -845,6 +895,8 @@ final class ViewerModel {
             removeDisplay(displayID)
         case let .guidePermission(kind):
             guidePermission(kind)
+        case .recoverDaemon:
+            presentRecovery()
         }
     }
 
@@ -1188,6 +1240,7 @@ final class ViewerModel {
         if daemonError != nil { daemonError = nil }
         daemonFailureStartedAt = nil
         if connectivity != .connected { connectivity = .connected }
+        resolveActionFailureIfNeeded()
 
         if previousConnectivity != .connected {
             appendEvent(
@@ -1198,7 +1251,12 @@ final class ViewerModel {
         }
         if let instanceID = poolResponse.daemon?.instanceID {
             if let known = knownDaemonInstanceID, known != instanceID {
-                daemonRestarted = true
+                // A restart the person asked for here is reported by the recovery itself.
+                if let until = expectedDaemonRestartUntil, Date() < until {
+                    expectedDaemonRestartUntil = nil
+                } else {
+                    daemonRestarted = true
+                }
                 appendEvent(
                     severity: .warning,
                     title: "Daemon restarted",
@@ -1825,7 +1883,7 @@ final class ViewerModel {
     /// means the person was interrupted, not that they finished helping; resuming it would clear
     /// its reason and send it on past the step it is waiting for. It stays paused, still shown
     /// as waiting, and the person can take Control again or resume it by hand.
-    private func releaseHumanControl(resumeAgents: Bool) {
+    func releaseHumanControl(resumeAgents: Bool) {
         humanControlRequestToken &+= 1
         interactionEnabled = false
         let ids = sessionsPausedForHumanControl
@@ -1906,10 +1964,16 @@ final class ViewerModel {
     func recordControlPlaneActionFailure(
         _ title: String,
         error: Error,
-        sessionID: String? = nil
+        sessionID: String? = nil,
+        subject: ViewerActionFailure.Subject? = nil
     ) {
         daemonError = error.localizedDescription
         note = InputNote(text: error.localizedDescription, isWarning: true)
+        actionFailure = ViewerActionFailure(
+            title: title,
+            detail: error.localizedDescription,
+            subject: subject ?? sessionID.map(ViewerActionFailure.Subject.session) ?? .other)
+        accessibilityAnnouncement("\(title). \(error.localizedDescription)")
         appendEvent(
             severity: .warning,
             title: title,

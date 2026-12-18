@@ -63,6 +63,8 @@ enum ViewerHealthAction: Equatable, Sendable {
     /// End every session on a SpaceO virtual display and remove the display.
     case removeDisplay(UInt32)
     case guidePermission(ViewerPermissionKind)
+    /// Open the recovery sheet for a stopped or out-of-date daemon. Opening it changes nothing.
+    case recoverDaemon
 
     /// Actions that quit apps and cannot be undone. Every entry point — Health, the sidebar's
     /// recovery rows, the toolbar, the Session menu — goes through the same confirmation, so a

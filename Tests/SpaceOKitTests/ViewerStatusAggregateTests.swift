@@ -183,10 +183,10 @@ final class ViewerStatusAggregateTests: XCTestCase {
         let outdated = ViewerWorkspaceBanner.banners(
             connectivity: .connected, daemon: daemon(version: "1.0.0"), daemonRestarted: false,
             viewerVersion: "1.1.1")
-        XCTAssertEqual(outdated.map(\.text), [
-            "The running SpaceO daemon is 1.0.0; this Viewer is 1.1.1 — restart it with "
-                + "`spaceo daemon restart --operator`",
-        ])
+        XCTAssertEqual(outdated.map(\.text), ["SpaceO needs a restart to finish updating"])
+        XCTAssertEqual(outdated.first?.detail,
+                       "The running service is version 1.0.0; this Viewer is 1.1.1. Fixes in "
+                           + "1.1.1 take effect after a restart.")
 
         let all = ViewerWorkspaceBanner.banners(
             connectivity: .connected, daemon: daemon(version: "1.0.0", draining: true),

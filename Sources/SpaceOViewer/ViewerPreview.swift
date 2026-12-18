@@ -25,6 +25,10 @@ enum ViewerPreviewScenario: String, CaseIterable, Sendable {
     case permissionGuide = "permission-guide"
     case offline
     case removeDisplay = "remove-display"
+    case removalRefused = "removal-refused"
+    case daemonStopped = "daemon-stopped"
+    case recovery
+    case recoveryRefused = "recovery-refused"
     case miniMonitor = "mini-monitor"
     case settingsGeneral = "settings-general"
     case settingsAgents = "settings-agents"
@@ -43,7 +47,16 @@ enum ViewerPreviewScenario: String, CaseIterable, Sendable {
     var hasSessions: Bool {
         switch self {
         case .welcome, .onboardingAccess, .onboardingAgents, .onboardingDone, .offline: false
+        case .daemonStopped, .recovery, .recoveryRefused: false
         default: true
+        }
+    }
+
+    /// The fixture daemon is an older version that has stopped changing displays.
+    var daemonIsStopped: Bool {
+        switch self {
+        case .removalRefused, .daemonStopped, .recovery, .recoveryRefused: true
+        default: false
         }
     }
 
@@ -81,12 +94,14 @@ enum ViewerPreview {
         let offline = scenario == .offline
         let sessionsVisible = scenario.hasSessions
         let permissions = scenario.permissions
+        let stopped = scenario.daemonIsStopped
         let model = ViewerModel(
             streamEngine: PreviewStreamEngine(),
             discoveryProvider: { (offline ? [] : displays, permissions) },
             daemonTransport: { request in
                 if offline { throw SpaceOError.badRequest("Couldn't connect to the SpaceO daemon") }
-                return response(to: request, sessions: sessionsVisible ? sessions(now: Date()) : [])
+                return response(to: request, sessions: sessionsVisible ? sessions(now: Date()) : [],
+                                stopped: stopped)
             },
             permissionPrompt: { _ in },
             accessibilityAnnouncement: { _ in })
@@ -141,6 +156,20 @@ enum ViewerPreview {
         case .removeDisplay:
             model.selectDisplay(sharedDisplay)
             model.request(.removeDisplay(sharedDisplay))
+        case .removalRefused:
+            model.selectDisplay(sharedDisplay)
+            model.recordControlPlaneActionFailure(
+                "Couldn't remove Virtual Display 2",
+                error: SpaceOError.badRequest(stoppedReason),
+                subject: .removeDisplay(sharedDisplay))
+        case .daemonStopped:
+            model.showSettings(.displays)
+        case .recovery:
+            model.presentRecovery()
+        case .recoveryRefused:
+            model.presentRecovery()
+            model.recovery.finish(.refused(
+                "SpaceO would not stop on its own: " + stoppedReason, canEndProcess: true))
         case .miniMonitor:
             model.selectSession("lisbon")
             MiniMonitorController.shared.setVisible(true, model: model)
@@ -157,20 +186,29 @@ enum ViewerPreview {
 
     // MARK: - Fixture daemon
 
-    private nonisolated static func response(to request: Request, sessions: [SessionInfo]) -> Response {
+    nonisolated static let stoppedReason = "display safety circuit is open: host health: "
+        + "swap_activity; stop live work and inspect docs/DISPLAY_SAFETY.md before recovery"
+
+    private nonisolated static func response(to request: Request, sessions: [SessionInfo],
+                                             stopped: Bool = false) -> Response {
         var response = Response(ok: true)
         switch request.cmd {
         case "session.list":
             response.sessions = sessions
         case "pool":
-            response.displays = [report(exclusiveDisplay, x: 4_000, capacity: 1, used: 1),
-                                 report(sharedDisplay, x: 6_000, capacity: 2, used: 2)]
+            response.displays = sessions.isEmpty && stopped
+                ? [report(sharedDisplay, x: 6_000, capacity: 1, used: 0)]
+                : [report(exclusiveDisplay, x: 4_000, capacity: 1, used: 1),
+                   report(sharedDisplay, x: 6_000, capacity: 2, used: 2)]
             response.sessionsPerDisplay = 2
             response.daemon = DaemonRuntimeInfo(
-                version: SpaceOVersion.current, executableSHA256: nil, pid: 4_000,
+                version: stopped ? "1.0.9" : SpaceOVersion.current,
+                executableSHA256: nil, pid: 4_000,
                 instanceID: daemonInstance, startedAt: Date().addingTimeInterval(-5_400),
                 accessibilityGranted: true, screenRecordingGranted: true,
-                canDrive: true, canCapture: true, responsibleProcess: "Terminal")
+                canDrive: true, canCapture: true, responsibleProcess: "Terminal",
+                displaySafety: stopped
+                    ? DisplaySafetyStatus(state: .blocked, reason: stoppedReason) : nil)
         default:
             break
         }
