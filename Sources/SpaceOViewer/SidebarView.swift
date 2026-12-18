@@ -315,8 +315,9 @@ struct SidebarView: View {
                 Text(ViewerSessionGrouping.displayTitle(session))
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
-                Text(session.recoveryBlockers?.first?.message
-                     ?? "Left behind.")
+                Text(session.recoveryBlockers?.first.map {
+                    ViewerErrorText.recoveryBlocker(code: $0.code, message: $0.message)
+                } ?? "Left behind.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)

@@ -189,7 +189,7 @@ extension ViewerModel {
                     self?.appendEvent(
                         severity: .warning,
                         title: "Virtual display removed",
-                        detail: response.message ?? "Display \(displayID) was removed.")
+                        detail: response.message.map(ViewerErrorText.brief) ?? "")
                     self?.refresh()
                 }
             } catch {

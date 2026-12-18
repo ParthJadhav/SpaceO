@@ -147,7 +147,7 @@ final class ViewerStreamLifecycleTests: XCTestCase {
         guard case let .failed(message) = model.streamState else {
             return XCTFail("unexpected stop must move live to failed")
         }
-        XCTAssertTrue(message.contains("transient capture stop"))
+        XCTAssertEqual(message, "Transient capture stop.")
         XCTAssertFalse(model.interactionEnabled)
         XCTAssertTrue(model.note?.isWarning == true)
 
@@ -179,7 +179,7 @@ final class ViewerStreamLifecycleTests: XCTestCase {
         guard case let .failed(message) = model.streamState else {
             return XCTFail("the stopped generation must remain failed")
         }
-        XCTAssertTrue(message.contains("stopped during startup"))
+        XCTAssertEqual(message, "Stopped during startup.")
     }
 
     func testFailedStartCanBeRetriedAndRefreshRestartsLiveStream() async throws {
@@ -329,7 +329,7 @@ final class ViewerStreamLifecycleTests: XCTestCase {
         guard case let .failed(message) = model.streamState else {
             return XCTFail("a stop after a rename must still reach the failed state")
         }
-        XCTAssertTrue(message.contains("capture died after rename"))
+        XCTAssertEqual(message, "Capture died after rename.")
         XCTAssertFalse(model.interactionEnabled)
         XCTAssertTrue(model.note?.isWarning == true)
     }

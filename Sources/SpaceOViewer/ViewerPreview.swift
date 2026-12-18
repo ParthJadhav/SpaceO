@@ -90,6 +90,10 @@ enum ViewerPreview {
                       isSpaceO: true, isActive: true, name: "Stage B")]
     }
 
+    /// What a real stopped daemon throws, so the snapshot shows the words a person gets. A
+    /// made-up short error here once hid a paragraph of terminal advice in the real window.
+    nonisolated static let offlineError = Transport.TransportError.notRunning("/tmp/spaceo-501.sock")
+
     static func makeModel(_ scenario: ViewerPreviewScenario) -> ViewerModel {
         let offline = scenario == .offline
         let sessionsVisible = scenario.hasSessions
@@ -99,7 +103,7 @@ enum ViewerPreview {
             streamEngine: PreviewStreamEngine(),
             discoveryProvider: { (offline ? [] : displays, permissions) },
             daemonTransport: { request in
-                if offline { throw SpaceOError.badRequest("Couldn't connect to the SpaceO daemon") }
+                if offline { throw offlineError }
                 return response(to: request, sessions: sessionsVisible ? sessions(now: Date()) : [],
                                 stopped: stopped)
             },
@@ -150,9 +154,9 @@ enum ViewerPreview {
         case .offline:
             let start = Date().addingTimeInterval(-10)
             model.applyControlPlaneFailure(
-                SpaceOError.badRequest("Couldn't connect to the SpaceO daemon"), now: start)
+                offlineError, now: start)
             model.applyControlPlaneFailure(
-                SpaceOError.badRequest("Couldn't connect to the SpaceO daemon"), now: Date())
+                offlineError, now: Date())
         case .removeDisplay:
             model.selectDisplay(sharedDisplay)
             model.request(.removeDisplay(sharedDisplay))

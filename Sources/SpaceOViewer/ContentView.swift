@@ -187,8 +187,7 @@ private struct OfflineView: View {
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: 420)
+                    .frame(maxWidth: 360)
             }
         }
         .padding(40)
@@ -437,7 +436,7 @@ private struct NoticeStack: View {
                     }
                     // The daemon's own words stay one hover away when a plainer explanation
                     // is shown in their place.
-                    .help(failure.detail)
+                    .help(failure.daemonText)
                 }
                 if let session = helpRequest, let reason = ViewerAttention.reason(session) {
                     NoticeCard(

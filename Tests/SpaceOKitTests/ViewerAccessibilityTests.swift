@@ -344,7 +344,9 @@ final class ViewerAccessibilityTests: XCTestCase {
         XCTAssertFalse(live.input.interactionEnabled)
         XCTAssertTrue(live.note?.isWarning == true)
         XCTAssertTrue(live.note?.text.contains("Control released") == true)
-        XCTAssertTrue(live.note?.text.contains("capture connection lost") == true)
+        XCTAssertTrue(live.note?.text.contains("live view stopped") == true)
+        XCTAssertEqual(live.streamState, .failed("Capture connection lost."),
+                       "the reason is on the card, once")
         XCTAssertTrue(liveAnnouncements.last?.contains("Control released") == true)
 
         var failureAnnouncements: [String] = []

@@ -818,8 +818,9 @@ final class ViewerModel {
                 id: "recovery-\(session.id)",
                 severity: session.reclaimable == true ? .warning : .critical,
                 title: "\(session.id): left behind",
-                detail: session.recoveryBlockers?.map(\.message).joined(separator: "; ")
-                    ?? "",
+                detail: session.recoveryBlockers?.first.map {
+                    ViewerErrorText.recoveryBlocker(code: $0.code, message: $0.message)
+                } ?? "",
                 actionTitle: session.reclaimable == true ? "Clean Up…" : "Retry Cleanup…",
                 action: .reclaimSession(session.id)
             ))
@@ -1205,7 +1206,7 @@ final class ViewerModel {
             appendEvent(
                 severity: .warning,
                 title: "Viewer lease rejected",
-                detail: failure.error,
+                detail: ViewerErrorText.brief(failure.error),
                 sessionID: failure.id)
         }
     }
@@ -1361,7 +1362,8 @@ final class ViewerModel {
         let previous = connectivity
         let started = daemonFailureStartedAt ?? now
         daemonFailureStartedAt = started
-        if daemonError != error.localizedDescription { daemonError = error.localizedDescription }
+        let reason = ViewerErrorText.connection(error)
+        if daemonError != reason { daemonError = reason }
         let failedState: ViewerConnectivityState =
             now.timeIntervalSince(started) >= 5 ? .disconnected : .degraded
         if connectivity != failedState { connectivity = failedState }
@@ -1370,7 +1372,7 @@ final class ViewerModel {
             appendEvent(
                 severity: connectivity == .disconnected ? .critical : .warning,
                 title: connectivity.title,
-                detail: error.localizedDescription
+                detail: reason ?? ""
             )
         }
         if connectivity == .disconnected {
@@ -1466,7 +1468,7 @@ final class ViewerModel {
             appendEvent(
                 severity: .critical,
                 title: "Daemon could not start",
-                detail: daemonError ?? "Helper unavailable"
+                detail: daemonError ?? ""
             )
             return
         }
@@ -1556,11 +1558,12 @@ final class ViewerModel {
                 }
             } catch {
                 await MainActor.run { [weak self] in
-                    self?.daemonError = error.localizedDescription
+                    let reason = ViewerErrorText.brief(error)
+                    self?.daemonError = reason
                     self?.appendEvent(
                         severity: .warning,
                         title: "Density update failed",
-                        detail: error.localizedDescription
+                        detail: reason
                     )
                 }
             }
@@ -1590,7 +1593,8 @@ final class ViewerModel {
                     self?.appendEvent(
                         severity: .info,
                         title: "Session created",
-                        detail: response.message ?? "Created from SpaceO Viewer.",
+                        detail: response.message.map(ViewerErrorText.brief)
+                            ?? "Created in the Viewer.",
                         sessionID: session.id)
                     self?.refreshControlPlane(afterMutation: true)
                 }
@@ -1626,7 +1630,7 @@ final class ViewerModel {
                     self?.appendEvent(
                         severity: .warning,
                         title: title,
-                        detail: response.message ?? "Cleanup completed.",
+                        detail: response.message.map(ViewerErrorText.brief) ?? "",
                         sessionID: id)
                     self?.refreshControlPlane(afterMutation: true)
                 }
@@ -1778,23 +1782,22 @@ final class ViewerModel {
                 }
             } catch {
                 let takeoverFailure = error
-                var rollbackFailures: [String] = []
+                var stillPaused: [String] = []
                 // Rolling back an operator pause over an agent that had paused itself would
                 // resume it past the thing it asked a person to do; it stays paused and asking.
                 for id in paused where !askedForHelp.contains(id) {
                     do {
                         try Self.sendSessionControl(id: id, paused: false, transport: transport)
                     } catch {
-                        rollbackFailures.append("\(id): \(error.localizedDescription)")
+                        stillPaused.append(id)
                     }
                 }
-                let reportedFailure: Error = rollbackFailures.isEmpty ? takeoverFailure :
-                    SpaceOError.badRequest(
-                        "\(takeoverFailure.localizedDescription) Agents may still be paused: " +
-                        rollbackFailures.joined(separator: "; ") + ". Resume them manually.")
+                let reason = ViewerErrorText.brief(takeoverFailure)
+                    + (stillPaused.isEmpty
+                        ? "" : " Still paused: \(stillPaused.joined(separator: ", ")).")
                 await MainActor.run { [weak self] in
                     self?.humanControlPauseInFlight = false
-                    self?.recordControlPlaneActionFailure("Control unavailable", error: reportedFailure)
+                    self?.recordControlPlaneActionFailure("Control unavailable", reason: reason)
                 }
             }
         }
@@ -1909,13 +1912,13 @@ final class ViewerModel {
         humanControlResumesInFlight += 1
         let transport = daemonTransport
         Task.detached(priority: .userInitiated) { [weak self] in
-            var failures: [String] = []
+            var failures: [(session: String, error: Error)] = []
             for id in ids.sorted() {
                 do {
                     try Self.sendSessionControl(
                         id: id, paused: false, transport: transport, handoffNote: handoffNote)
                 } catch {
-                    failures.append("\(id): \(error.localizedDescription)")
+                    failures.append((id, error))
                 }
             }
             let resumeFailures = failures
@@ -1930,9 +1933,7 @@ final class ViewerModel {
                 } else {
                     self?.recordControlPlaneActionFailure(
                         "Agent resume failed",
-                        error: SpaceOError.badRequest(
-                            "Agents may still be paused: " +
-                            resumeFailures.joined(separator: "; ") + ". Resume them manually."))
+                        reason: ViewerErrorText.summary(of: resumeFailures))
                 }
             }
         }
@@ -1961,18 +1962,32 @@ final class ViewerModel {
         sessionID: String? = nil,
         subject: ViewerActionFailure.Subject? = nil
     ) {
-        daemonError = error.localizedDescription
+        recordControlPlaneActionFailure(
+            title, reason: ViewerErrorText.brief(error), daemonText: error.localizedDescription,
+            sessionID: sessionID, subject: subject)
+    }
+
+    /// `reason` is shown as written: one short line, already in the Viewer's words.
+    func recordControlPlaneActionFailure(
+        _ title: String,
+        reason: String,
+        daemonText: String? = nil,
+        sessionID: String? = nil,
+        subject: ViewerActionFailure.Subject? = nil
+    ) {
+        daemonError = reason
         // The card above the window carries the refusal; a second copy in the canvas bar
         // only repeated the daemon's words under it.
         actionFailure = ViewerActionFailure(
             title: title,
-            detail: error.localizedDescription,
+            detail: reason,
+            daemonText: daemonText,
             subject: subject ?? sessionID.map(ViewerActionFailure.Subject.session) ?? .other)
-        accessibilityAnnouncement("\(title). \(error.localizedDescription)")
+        accessibilityAnnouncement("\(title). \(reason)")
         appendEvent(
             severity: .warning,
             title: title,
-            detail: error.localizedDescription,
+            detail: reason,
             sessionID: sessionID)
     }
 
@@ -2231,17 +2246,16 @@ final class ViewerModel {
     }
 
     func handleUnexpectedStreamStop(_ error: Error?) {
-        let detail = error?.localizedDescription ?? "capture ended"
         transitionToUnavailableStream(
-            errorText: "stream stopped: \(detail)",
-            warningReason: "live view stopped: \(detail)"
+            errorText: error.map(ViewerErrorText.brief) ?? "Capture ended.",
+            warningReason: "live view stopped"
         )
     }
 
     func handleStreamStartFailure(_ error: Error) {
         transitionToUnavailableStream(
-            errorText: error.localizedDescription,
-            warningReason: "live view failed: \(error.localizedDescription)"
+            errorText: ViewerErrorText.brief(error),
+            warningReason: "live view failed"
         )
     }
 
@@ -2277,7 +2291,7 @@ final class ViewerModel {
                 try Capture.pngData(image).write(to: url)
                 report(.saved(url))
             } catch {
-                report(.failed(error.localizedDescription))
+                report(.failed(ViewerErrorText.brief(error)))
             }
         }
     }
@@ -2312,7 +2326,7 @@ final class ViewerModel {
         appendEvent(
             severity: result.isFailure ? .warning : .info,
             title: result.isFailure ? "Screenshot failed" : "Screenshot saved",
-            detail: result.message)
+            detail: result.detail)
     }
 
     func revealScreenshot() {

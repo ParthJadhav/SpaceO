@@ -210,8 +210,8 @@ final class ViewerDaemonRecoveryTests: XCTestCase {
         model.recordControlPlaneActionFailure(
             "Pause All failed", error: SpaceOError.badRequest("lease expired"))
         XCTAssertEqual(model.actionFailure?.remedy(for: model.daemonCondition), ViewerActionFailure.Remedy.none)
-        XCTAssertEqual(model.actionFailure?.message(for: model.daemonCondition), "lease expired",
-                       "an unrelated refusal keeps the daemon's own words")
+        XCTAssertEqual(model.actionFailure?.message(for: model.daemonCondition), "Lease expired.",
+                       "an unrelated refusal keeps the daemon's reason")
         model.dismissActionFailure()
         XCTAssertNil(model.actionFailure)
     }

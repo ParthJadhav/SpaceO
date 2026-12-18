@@ -32,7 +32,7 @@ extension ViewerModel {
                     self?.appendEvent(
                         severity: .info,
                         title: "Session annotated",
-                        detail: response.message ?? "Title or colour updated.",
+                        detail: response.message.map(ViewerErrorText.brief) ?? "",
                         sessionID: id)
                     self?.refreshControlPlane(afterMutation: true)
                 }
@@ -102,7 +102,8 @@ extension ViewerModel {
                     self?.appendEvent(
                         severity: .info,
                         title: "Session created",
-                        detail: launched.message ?? "Opened \(app) in a new session.",
+                        detail: launched.message.map(ViewerErrorText.brief)
+                            ?? "\(app), new session.",
                         sessionID: session.id)
                     self?.refreshControlPlane(afterMutation: true)
                     self?.selectSession(session.id)
@@ -180,7 +181,7 @@ extension ViewerModel {
         guard !ids.isEmpty else { return }
         let transport = daemonTransport
         Task.detached(priority: .userInitiated) { [weak self] in
-            var failures: [String] = []
+            var failures: [(session: String, error: Error)] = []
             for id in ids {
                 var request = Request(cmd: "session.control")
                 request.session = id
@@ -192,7 +193,7 @@ extension ViewerModel {
                         throw SpaceOError.badRequest(response.error ?? "session.control failed")
                     }
                 } catch {
-                    failures.append("\(id): \(error.localizedDescription)")
+                    failures.append((id, error))
                 }
             }
             let reported = failures
@@ -205,7 +206,7 @@ extension ViewerModel {
                 } else {
                     self?.recordControlPlaneActionFailure(
                         paused ? "Pause All failed" : "Resume All failed",
-                        error: SpaceOError.badRequest(reported.joined(separator: "; ")))
+                        reason: ViewerErrorText.summary(of: reported))
                 }
                 self?.refreshControlPlane(afterMutation: true)
             }
