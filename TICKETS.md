@@ -62,6 +62,9 @@ Status definitions:
   The [preparation record](docs/validation/2026-12-18-release-1.1.1.md) tracks the release
   gates, the targeted live checks and the remaining qualification. Version 1.1.0 was
   tagged and not published; see its [record](docs/validation/2026-12-17-release-1.1.0.md).
+- Published 1.1.1 as latest from tag object `d76ce00` (run 50325500752, first attempt). The
+  candidate and all five public downloads passed independent verification; see the
+  [publication record](docs/validation/2026-12-18-publication-1.1.1.md).
 
 ### December 17 multi-agent and display reliability review
 
