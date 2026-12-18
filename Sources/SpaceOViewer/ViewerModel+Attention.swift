@@ -128,7 +128,8 @@ extension ViewerModel {
         ViewerWorkspaceBanner.banners(
             connectivity: connectivity,
             daemon: infrastructure.daemon,
-            daemonRestarted: daemonRestarted)
+            daemonRestarted: daemonRestarted,
+            condition: daemonCondition)
     }
 
     func dismissDaemonRestartBanner() {
@@ -162,8 +163,7 @@ extension ViewerModel {
         let previous = keyDestination
         keyDestination = destination
         if !destination.isSessionApp, previous?.pid != destination.pid {
-            let warning = "Keys now go to \(destination.title), which is not one of this "
-                + "session's apps."
+            let warning = "Keys now go to \(destination.title), outside this session."
             note = InputNote(text: warning, isWarning: true)
             accessibilityAnnouncement(warning)
         }
@@ -179,6 +179,7 @@ extension ViewerModel {
         case fileDrop(PendingFileDrop)
         case permissionGuide(ViewerPermissionKind)
         case walkthrough
+        case recovery
 
         var id: String {
             switch self {
@@ -186,6 +187,7 @@ extension ViewerModel {
             case let .fileDrop(value): "drop-\(value.id)"
             case let .permissionGuide(kind): "permission-\(kind.rawValue)"
             case .walkthrough: "walkthrough"
+            case .recovery: "recovery"
             }
         }
     }
@@ -194,6 +196,7 @@ extension ViewerModel {
         if let pendingHandoff { return .handoff(pendingHandoff) }
         if let pendingFileDrop { return .fileDrop(pendingFileDrop) }
         if let permissionGuide { return .permissionGuide(permissionGuide) }
+        if recoveryPresented { return .recovery }
         if walkthroughPresented { return .walkthrough }
         return nil
     }
@@ -206,6 +209,7 @@ extension ViewerModel {
         case .fileDrop: cancelOpenFiles()
         case .permissionGuide: permissionGuide = nil
         case .walkthrough: walkthroughPresented = false
+        case .recovery: dismissRecovery()
         }
     }
 

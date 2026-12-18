@@ -65,6 +65,8 @@ struct ContentView: View {
                     PermissionGuideSheet(kind: kind) { model.permissionGuide = nil }
                 case .walkthrough:
                     FirstSessionWalkthrough(presentation: .sheet) { model.dismissWalkthrough() }
+                case .recovery:
+                    DaemonRecoverySheet()
                 }
             }
             .onAppear { presentedSheet = sheet }
@@ -111,6 +113,19 @@ private struct DetailView: View {
     @Environment(ViewerModel.self) private var model
 
     var body: some View {
+        VStack(spacing: 0) {
+            // The workspace places its own stack under the session's heading. Everywhere else
+            // (Settings, the welcome screen) a refused action or a stopped daemon used to have
+            // nowhere to appear at all.
+            if model.settingsPane != nil || model.canvasTitle == nil {
+                NoticeStack(scope: .app)
+            }
+            route
+        }
+        .background(WorkspaceBackdrop())
+    }
+
+    private var route: some View {
         Group {
             if let pane = model.settingsPane {
                 SettingsView(pane: pane)
@@ -156,7 +171,7 @@ private struct OfflineView: View {
                 .padding(.bottom, 4)
             Text("SpaceO isn't running")
                 .font(.title2.weight(.semibold))
-            Text("Start it to see your agents' sessions live and step in when they need you.")
+            Text("Start it to watch your agents.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -190,7 +205,7 @@ private struct NoSessionsView: View {
             Text("What would you like to work on?")
                 .font(.system(size: 26, weight: .semibold))
                 .multilineTextAlignment(.center)
-            Text("Start with an app, or connect an AI agent. Its screen will appear here.")
+            Text("Open an app or connect an agent.")
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -341,51 +356,89 @@ private struct WorkspaceHeader: View {
         .buttonStyle(WorkspaceActionStyle(secondary: true))
         .disabled(!model.canChangeAgentPause)
         .help(!model.canChangeAgentPause
-              ? "Release control before pausing or resuming the agent"
-              : paused ? "Let the agent continue (⇧⌘P)" : "Stop the agent's input for now (⇧⌘P)")
+              ? "Release control first"
+              : paused ? "Resume the agent (⇧⌘P)" : "Pause the agent (⇧⌘P)")
     }
 
     private var controlHelp: String {
         if model.interactionEnabled {
-            return "Hand the session back to the agent. "
-                + "\(ViewerControlPolicy.localExitDescription) always works."
+            return "Hand back to the agent (\(ViewerControlPolicy.localExitDescription))"
         }
         if !model.controlAvailable {
             if !model.permissions.screenRecording || !model.permissions.accessibility {
-                return "The Viewer needs Screen Recording and Accessibility permission first."
+                return "Needs Screen Recording and Accessibility"
             }
             if model.selected?.isSpaceO == false {
-                return "Physical displays are view-only."
+                return "View only"
             }
             if model.selected != nil && !model.controlTargetAvailable {
-                return "Wait for an agent session on this display."
+                return "No session on this display"
             }
             return "Waiting for the live view."
         }
-        return "Use your own mouse and keyboard in this session. The agent pauses until you "
-            + "release control (⇧⌘I)."
+        return "Drive this session yourself (⇧⌘I)"
     }
 }
 
 /// Every message that should interrupt the person, in one consistent stack above the canvas.
 private struct NoticeStack: View {
+    enum Scope {
+        /// Above a session or display: everything, including what concerns that canvas.
+        case workspace
+        /// Above Settings and the welcome screen: the daemon and refused actions only. Being
+        /// offline has its own full screen there.
+        case app
+    }
+
     @Environment(ViewerModel.self) private var model
+    var scope: Scope = .workspace
 
     var body: some View {
-        let banners = model.workspaceBanners
+        let condition = model.daemonCondition
+        let failure = model.actionFailure
+        // A refused display change already says why SpaceO stopped and offers the way out;
+        // the standing banner would repeat it word for word underneath.
+        let failureExplainsStop = failure?.remedy(for: condition) == .recover
+        let banners = model.workspaceBanners.filter {
+            if $0.kind == .blocked, failureExplainsStop { return false }
+            return scope == .workspace || ($0.kind != .offline && $0.kind != .reconnecting)
+        }
         // Missing Screen Recording is explained on the canvas itself, where the picture would
         // be; the card is for the one permission the canvas cannot speak for.
-        let permissionsMissing = model.permissions.screenRecording && !model.permissions.accessibility
-        let helpRequest = helpRequestSession
+        let permissionsMissing = scope == .workspace
+            && model.permissions.screenRecording && !model.permissions.accessibility
+        let helpRequest = scope == .workspace ? helpRequestSession : nil
         let streamError: String? = {
-            if case let .failed(error) = model.streamState, model.permissions.screenRecording {
+            if scope == .workspace, case let .failed(error) = model.streamState,
+               model.permissions.screenRecording {
                 return error
             }
             return nil
         }()
 
-        if !banners.isEmpty || permissionsMissing || helpRequest != nil || streamError != nil {
+        if !banners.isEmpty || permissionsMissing || helpRequest != nil || streamError != nil
+            || failure != nil {
             VStack(spacing: 8) {
+                if let failure {
+                    NoticeCard(
+                        tint: .orange, systemImage: "exclamationmark.triangle.fill",
+                        title: failure.title, message: failure.message(for: condition)
+                    ) {
+                        switch failure.remedy(for: condition) {
+                        case .recover:
+                            Button("Recover…") { model.presentRecovery() }
+                                .buttonStyle(.borderedProminent)
+                        case .retry:
+                            Button("Try Again…") { model.retryActionFailure() }
+                        case .none:
+                            EmptyView()
+                        }
+                        Button("Dismiss") { model.dismissActionFailure() }
+                    }
+                    // The daemon's own words stay one hover away when a plainer explanation
+                    // is shown in their place.
+                    .help(failure.detail)
+                }
                 if let session = helpRequest, let reason = ViewerAttention.reason(session) {
                     NoticeCard(
                         tint: ViewerStyle.attention, systemImage: "hand.raised.fill",
@@ -397,13 +450,15 @@ private struct NoticeStack: View {
                     NoticeCard(
                         tint: ViewerStyle.severityColor(banner.severity),
                         systemImage: ViewerStyle.severitySymbol(banner.severity),
-                        title: banner.text
+                        title: banner.text, message: banner.detail
                     ) {
                         switch banner.kind {
                         case .offline: Button("Start SpaceO") { model.startDaemon() }
                         case .reconnecting: Button("Retry Now") { model.refreshControlPlane() }
                         case .restarted: Button("Dismiss") { model.dismissDaemonRestartBanner() }
-                        case .draining, .outdated: EmptyView()
+                        case .blocked: Button("Recover…") { model.presentRecovery() }
+                        case .outdated: Button("Restart…") { model.presentRecovery() }
+                        case .draining, .paused: EmptyView()
                         }
                     }
                 }
@@ -411,7 +466,7 @@ private struct NoticeStack: View {
                     NoticeCard(
                         tint: .orange, systemImage: "lock.shield",
                         title: "Allow Accessibility to take control",
-                        message: "Without it you can watch a session, but not drive it."
+                        message: nil
                     ) {
                         Button("Allow…") { model.guidePermission(.accessibility) }
                             .buttonStyle(WorkspaceActionStyle())
@@ -510,14 +565,11 @@ struct SessionCanvas: View {
                     .foregroundStyle(.white.opacity(0.6))
                 Text("Allow Screen Recording to see this session")
                     .font(.headline)
-                Text("macOS shows the Viewer an agent's screen only with Screen Recording "
-                     + "permission"
-                     + (model.permissions.accessibility ? "." : ", and lets you drive it only "
-                        + "with Accessibility."))
-                    .font(.callout)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 380)
+                if !model.permissions.accessibility {
+                    Text("Taking control also needs Accessibility.")
+                        .font(.callout)
+                        .foregroundStyle(.white.opacity(0.7))
+                }
                 Button("Allow Screen Recording…") { model.guidePermission(.screenRecording) }
                     .buttonStyle(WorkspaceActionStyle())
                     .controlSize(.large)
@@ -709,7 +761,7 @@ private struct ControlIntroCard: View {
         VStack(spacing: 14) {
             Text("You're in control")
                 .font(.system(size: 22, weight: .bold))
-            Text("Your mouse and keyboard drive this session now. The agent waits until you're done.")
+            Text("The agent waits until you're done.")
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .opacity(0.85)
@@ -897,7 +949,7 @@ private struct CanvasFooter: View {
                 .controlSize(.small)
                 .fixedSize()
                 .disabled(!model.canSwitchCanvasMode)
-                .help("Show only this session, or every session sharing its display")
+                .help("This session or its whole display")
             }
             Divider().frame(height: 18)
             ZoomControl()
@@ -1006,7 +1058,7 @@ private struct ConsoleToolbar: ToolbarContent {
                 Button { model.saveScreenshot() } label: {
                     Label("Screenshot", systemImage: "camera")
                 }
-                .help("Save a screenshot of what the canvas shows (⇧⌘S)")
+                .help("Save a screenshot (⇧⌘S)")
                 .disabled(model.selected == nil)
                 Button {
                     MiniMonitorController.shared.setVisible(!model.miniMonitorVisible, model: model)
@@ -1014,7 +1066,7 @@ private struct ConsoleToolbar: ToolbarContent {
                     Label(model.miniMonitorVisible ? "Hide Mini Monitor" : "Show Mini Monitor",
                           systemImage: model.miniMonitorVisible ? "pip.exit" : "pip.enter")
                 }
-                .help("Keep a small live view above your other windows (⌥⌘M)")
+                .help("Mini Monitor (⌥⌘M)")
                 moreMenu
             }
         }

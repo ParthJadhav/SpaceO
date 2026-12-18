@@ -87,7 +87,7 @@ extension ViewerModel {
         }
         if response.resyncRequired == true {
             appendEvent(severity: .warning, title: "Event history incomplete",
-                        detail: "Some event history is unavailable. Refreshing session state; isolation has not been reverified.")
+                        detail: "Isolation was not rechecked.")
         }
         if needsRefresh {
             refreshControlPlane()

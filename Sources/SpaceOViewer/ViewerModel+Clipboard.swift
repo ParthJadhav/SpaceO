@@ -25,8 +25,7 @@ extension ViewerModel {
         let expires: Date
 
         var prompt: String {
-            "Press ⌘V again to paste into \(sessionTitle). The text is typed into the app you "
-                + "are driving and is not kept in the session clipboard."
+            "Press ⌘V again to paste into \(sessionTitle)."
         }
     }
 
@@ -67,7 +66,7 @@ extension ViewerModel {
                     }
                     writer(value)
                     self?.note = InputNote(
-                        text: "Copied \(value.utf8.count) bytes from \(session.id).",
+                        text: "Copied.",
                         isWarning: false)
                     self?.appendEvent(
                         severity: .info, title: "Copied from session",
@@ -92,7 +91,7 @@ extension ViewerModel {
         guard !files.isEmpty else { return }
         guard let session = selectedSession, canvasMode == .session else {
             note = InputNote(
-                text: "Select a session before dropping files onto the console.", isWarning: true)
+                text: "Select a session first.", isWarning: true)
             return
         }
         pendingFileDrop = PendingFileDrop(
@@ -197,13 +196,12 @@ extension ViewerModel {
     /// paused for the person's Control, and this is the person's own input.
     private func performBrokeredPaste(into sessionID: String) {
         guard let text = pasteboardReader(), !text.isEmpty else {
-            note = InputNote(text: "Your clipboard has no text to paste.", isWarning: true)
+            note = InputNote(text: "No text to paste.", isWarning: true)
             return
         }
         guard text.utf8.count <= Self.maximumPasteBytes else {
             note = InputNote(
-                text: "Clipboard text is larger than \(Self.maximumPasteBytes / 1_024) KB; "
-                    + "paste a smaller selection.",
+                text: "Too large to paste (over \(Self.maximumPasteBytes / 1_024) KB).",
                 isWarning: true)
             return
         }
@@ -217,27 +215,23 @@ extension ViewerModel {
                 switch outcome {
                 case .pasted:
                     self.note = InputNote(
-                        text: "Pasted \(text.utf8.count) bytes into \(title). The session "
-                            + "clipboard was restored; your text was not kept.",
+                        text: "Pasted into \(title).",
                         isWarning: false)
                 case let .failed(error):
                     self.recordControlPlaneActionFailure(
                         "Paste failed", error: error, sessionID: sessionID)
                 case let .pastedButNotRestored(error):
                     self.recordControlPlaneActionFailure(
-                        "Pasted text may remain in the session clipboard",
+                        "Pasted text may stay in the session clipboard",
                         error: SpaceOError.badRequest(
-                            "Pasted into \(title), but the session clipboard could not be "
-                                + "restored (\(error.localizedDescription)); the agent may be "
-                                + "able to read what you pasted."),
+                            "The agent may be able to read it (\(error.localizedDescription))."),
                         sessionID: sessionID)
                 case let .failedAndNotRestored(pasteError, restoreError):
                     self.recordControlPlaneActionFailure(
                         "Paste failed",
                         error: SpaceOError.badRequest(
-                            "\(pasteError.localizedDescription). The session clipboard could "
-                                + "not be restored either (\(restoreError.localizedDescription)); "
-                                + "the agent may be able to read the text."),
+                            "\(pasteError.localizedDescription). The agent may be able to read the "
+                                + "text (\(restoreError.localizedDescription))."),
                         sessionID: sessionID)
                 }
             }

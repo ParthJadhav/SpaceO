@@ -198,7 +198,6 @@ final class ViewerClipboardTests: XCTestCase {
         let pending = try XCTUnwrap(model.pendingPasteConfirmation)
         XCTAssertEqual(pending.sessionID, "agent")
         XCTAssertTrue(pending.prompt.contains("Press ⌘V again to paste into agent"))
-        XCTAssertTrue(pending.prompt.contains("not kept"))
         XCTAssertNil(model.activeSheet, "the confirmation is not a sheet")
         XCTAssertTrue(model.interactionEnabled)
         XCTAssertEqual(recorder.requests.count, before, "nothing is sent before the confirmation")
@@ -217,7 +216,7 @@ final class ViewerClipboardTests: XCTestCase {
         XCTAssertEqual(brokered[2].key, "cmd+v")
         XCTAssertEqual(brokered[3].text, "agent's own copy",
                        "the broker gets back what it held; the pasted secret is not left behind")
-        try await waitUntil { model.note?.text.contains("not kept") == true }
+        try await waitUntil { model.note?.text == "Pasted into agent." }
 
         // Later pastes into the same session: no prompt, straight through, still restored.
         pasteboard.readValue = "second"
@@ -245,7 +244,7 @@ final class ViewerClipboardTests: XCTestCase {
         try await waitUntil { model.events.contains { $0.title == "Paste failed" } }
         let sets = recorder.requests.filter { $0.cmd == "clipboard.set" }.map(\.text)
         XCTAssertEqual(sets, ["secret", ""], "restored to empty even though the key press failed")
-        XCTAssertTrue(model.note?.text.contains("no focused element") == true)
+        XCTAssertTrue(model.actionFailure?.detail.contains("no focused element") == true)
     }
 
     func testAPasteIsNotStagedWhenTheBrokerCannotBeReadFirst() async throws {

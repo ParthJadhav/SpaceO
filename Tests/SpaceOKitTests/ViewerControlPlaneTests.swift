@@ -166,7 +166,7 @@ final class ViewerControlPlaneTests: XCTestCase {
         XCTAssertFalse(model.canChangeAgentPause)
         model.setSessionPaused("agent", paused: false)
         XCTAssertTrue(recorder.requests.isEmpty)
-        XCTAssertTrue(model.note?.text.contains("Release Input") == true)
+        XCTAssertTrue(model.note?.text.contains("Release control") == true)
     }
 
     func testHumanControlWaitsForAnEarlierManualResume() async throws {
@@ -297,7 +297,7 @@ final class ViewerControlPlaneTests: XCTestCase {
         model.endHumanControl()
         model.beginHumanControl()
         XCTAssertFalse(model.interactionEnabled)
-        XCTAssertTrue(model.note?.text.contains("Finishing") == true)
+        XCTAssertTrue(model.note?.text.contains("Still switching") == true)
         transport.releasePause.signal()
         try await waitUntil { transport.requests.contains { $0.paused == false } }
         XCTAssertEqual(transport.requests.filter { $0.paused == true }.count, 1)
@@ -360,7 +360,7 @@ final class ViewerControlPlaneTests: XCTestCase {
         XCTAssertFalse(model.interactionEnabled)
         try await waitUntil { model.events.contains { $0.title == "Agent resume failed" } }
         XCTAssertEqual(recorder.requests.filter { $0.cmd == "session.control" && $0.paused == false }.map(\.session), ["agent"])
-        XCTAssertTrue(model.note?.text.contains("agent") == true)
+        XCTAssertTrue(model.actionFailure?.detail.contains("agent") == true)
         XCTAssertFalse(model.events.contains { $0.title == "Human control released" })
     }
 
@@ -389,10 +389,10 @@ final class ViewerControlPlaneTests: XCTestCase {
         model.beginHumanControl()
         try await waitUntil { model.events.contains { $0.title == "Control unavailable" } }
         XCTAssertFalse(model.interactionEnabled)
-        XCTAssertTrue(model.note?.text.contains("takeover refused") == true)
-        XCTAssertTrue(model.note?.text.contains("agent-a") == true)
-        XCTAssertTrue(model.note?.text.contains("resume refused") == true)
-        XCTAssertTrue(model.note?.text.contains("Resume") == true)
+        XCTAssertTrue(model.actionFailure?.detail.contains("takeover refused") == true)
+        XCTAssertTrue(model.actionFailure?.detail.contains("agent-a") == true)
+        XCTAssertTrue(model.actionFailure?.detail.contains("resume refused") == true)
+        XCTAssertTrue(model.actionFailure?.detail.contains("Resume") == true)
         XCTAssertEqual(recorder.requests.filter { $0.cmd == "session.control" }.count, 3)
     }
 
@@ -1067,9 +1067,9 @@ final class ViewerControlPlaneTests: XCTestCase {
                                          frame: CGRect(x: 0, y: 0, width: 10, height: 10)))
         XCTAssertEqual(model.keyDestination?.title, "SecurityAgent — Unlock")
         XCTAssertEqual(model.keyDestination?.isSessionApp, false)
-        XCTAssertTrue(model.keyDestination?.bannerText.contains("not this session's app") == true)
+        XCTAssertTrue(model.keyDestination?.bannerText.contains("another app") == true)
         XCTAssertTrue(model.note?.isWarning == true)
-        XCTAssertTrue(announcements.contains { $0.contains("not one of this session's apps") })
+        XCTAssertTrue(announcements.contains { $0.contains("outside this session") })
 
         model.setInteractionEnabled(false)
         XCTAssertNil(model.keyDestination)
@@ -1221,7 +1221,7 @@ final class ViewerControlPlaneTests: XCTestCase {
         XCTAssertTrue(model.workspaceBanners.isEmpty)
         model.applyControlPlane(sessions: [], poolResponse: pool(UUID()))
         XCTAssertEqual(model.workspaceBanners.map(\.text),
-                       ["The daemon restarted; earlier sessions ended."])
+                       ["SpaceO restarted. Earlier sessions ended."])
         model.dismissDaemonRestartBanner()
         XCTAssertTrue(model.workspaceBanners.isEmpty)
     }
@@ -1374,7 +1374,8 @@ final class ViewerEventFormatterTests: XCTestCase {
         XCTAssertEqual(breached.detail, "After the agent's click. frontmost app changed")
         let partial = ViewerEventFormatter.format(event("isolation.verdict", ["verdict": "partial"]))
         XCTAssertEqual(partial.severity, .warning)
-        XCTAssertTrue(partial.detail.contains("not a pass"))
+        XCTAssertEqual(partial.title, "Isolation not confirmed")
+        XCTAssertEqual(partial.detail, "Verdict: partial.")
     }
 
     func testAgentActionsReadAsSentencesAndAreMarkedAsActions() {
@@ -1404,18 +1405,18 @@ final class ViewerEventFormatterTests: XCTestCase {
         XCTAssertEqual(asking.title, "Agent needs you")
         XCTAssertEqual(asking.detail, "needs 2FA")
         XCTAssertTrue(ViewerEventFormatter.format(event("input.resumed", ["handoffNote": "present"]))
-            .detail.contains("hand-back note"))
+            .detail.contains("your note"))
         XCTAssertEqual(ViewerEventFormatter.format(event("app.launched",
             ["app": "Safari", "pid": "42", "ok": "true"])).detail, "Safari (pid 42)")
         XCTAssertEqual(ViewerEventFormatter.format(event("app.launched",
             ["app": "Safari", "ok": "false"])).severity, .warning)
         XCTAssertEqual(ViewerEventFormatter.format(event("app.exited", ["names": "Preview,Safari"])).detail,
-                       "Preview, Safari is no longer running.")
+                       "Preview, Safari")
         let unknown = ViewerEventFormatter.format(event("window.reparked", ["windowID": "9", "reason": "drift"]))
         XCTAssertEqual(unknown.title, "Window Reparked")
         XCTAssertEqual(unknown.detail, "reason: drift · window ID: 9")
         let hidden = ViewerEventFormatter.format(event("agent.action", ["cmd": "click"], redacted: true))
-        XCTAssertTrue(hidden.detail.contains("hidden"))
+        XCTAssertTrue(hidden.detail.contains("Hidden"))
         XCTAssertTrue(hidden.isAgentAction)
     }
 

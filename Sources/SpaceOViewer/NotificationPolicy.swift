@@ -19,24 +19,23 @@ enum ViewerNotificationClass: String, CaseIterable, Identifiable, Sendable {
         case .agentNeedsHuman: "Agent needs you"
         case .isolationBreach: "Isolation breach"
         case .sessionAbandoned: "An agent disconnected"
-        case .teardownIncomplete: "Cleanup left something behind"
-        case .leaseExpiring: "Session about to expire while you're in control"
+        case .teardownIncomplete: "Cleanup incomplete"
+        case .leaseExpiring: "Session expiring while you're in control"
         }
     }
 
     var detail: String {
         switch self {
         case .agentNeedsHuman:
-            "An agent paused itself and is waiting for a person, for example to enter a 2FA code."
+            "An agent is waiting for you."
         case .isolationBreach:
-            "An isolation check found an agent's session reaching your desktop, focus or pointer."
+            "A session reached your desktop, focus or pointer."
         case .sessionAbandoned:
-            "The agent that owned a session went away and left its apps running."
+            "An agent left its apps running."
         case .teardownIncomplete:
-            "Ending a session has been stuck for more than \(Int(NotificationPolicy.teardownGrace))s."
+            "Ending a session is stuck."
         case .leaseExpiring:
-            "A session you're driving ends within \(Int(NotificationPolicy.leaseWarning))s "
-                + "unless its agent checks in."
+            "A session you're driving is about to end."
         }
     }
 
@@ -145,29 +144,27 @@ struct NotificationPolicy: Equatable, Sendable {
             if enabled.agentNeedsHuman, let reason = ViewerAttention.reason(session) {
                 fire(&fired, .agentNeedsHuman, session.id, key: "needs-\(reason)",
                      title: "\(label) needs you: \(reason)",
-                     body: "The agent paused itself and is waiting for a person. "
-                        + "Take Control to help, then hand it back.")
+                     body: "Take control to help.")
             }
 
             if enabled.isolationBreach, isolationBreaches.contains(session.id) {
                 fire(&fired, .isolationBreach, session.id, key: "breach",
                      title: "Isolation breach in \(label)",
-                     body: "The last isolation check for this session failed. Review Health.")
+                     body: "Review it in Health.")
             }
 
             if enabled.sessionAbandoned, session.abandoned == true,
                let before = previousByID[session.id], before.abandoned != true {
                 fire(&fired, .sessionAbandoned, session.id, key: "abandoned",
                      title: "\(label) is abandoned",
-                     body: "Its controller stopped heartbeating. Reclaim or destroy it from Health.")
+                     body: "Clean it up in Health.")
             }
 
             if enabled.teardownIncomplete, let since = teardownPendingSince[session.id],
                now.timeIntervalSince(since) > Self.teardownGrace {
                 fire(&fired, .teardownIncomplete, session.id, key: "teardown",
                      title: "Cleanup incomplete for \(label)",
-                     body: "Teardown has been pending for over \(Int(Self.teardownGrace))s. "
-                        + "Something may still be running.")
+                     body: "Something may still be running.")
             }
 
             if enabled.leaseExpiring, humanHasControl, let expires = session.leaseExpiresAt {
@@ -175,8 +172,8 @@ struct NotificationPolicy: Equatable, Sendable {
                 if remaining > 0, remaining <= Self.leaseWarning {
                     fire(&fired, .leaseExpiring, session.id,
                          key: "lease-\(Int(expires.timeIntervalSinceReferenceDate))",
-                         title: "Lease for \(label) expires in \(Int(remaining.rounded()))s",
-                         body: "You hold Control; the controller's lease is about to lapse.")
+                         title: "\(label) ends in \(Int(remaining.rounded()))s",
+                         body: "Its agent hasn't checked in.")
                 }
             }
         }

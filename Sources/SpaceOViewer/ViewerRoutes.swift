@@ -71,17 +71,13 @@ enum ViewerPermissionKind: String, CaseIterable, Identifiable, Sendable {
     var reason: String {
         switch self {
         case .screenRecording:
-            "macOS only shows an app another app's windows with Screen Recording permission. "
-                + "Without it every session is a black rectangle."
+            "Without it, sessions are black."
         case .accessibility:
-            "Taking control sends your mouse and keyboard to the agent's apps. macOS allows that "
-                + "only for apps with Accessibility permission."
+            "Without it, you can watch but not drive."
         case .daemonAccessibility:
-            "The SpaceO daemon clicks and types for agents through Accessibility. Without it, "
-                + "agents can look but not act."
+            "Without it, agents can look but not act."
         case .daemonScreenRecording:
-            "The SpaceO daemon takes the screenshots agents read. Without Screen Recording "
-                + "permission those come back empty."
+            "Without it, agents' screenshots are empty."
         }
     }
 
@@ -137,7 +133,7 @@ extension ViewerModel {
         if let responsible = infrastructure.daemon?.responsibleProcess, !responsible.isEmpty {
             return responsible
         }
-        return "the app that started the SpaceO daemon"
+        return "the app that started SpaceO"
     }
 
     /// Ask macOS first — its one-time prompt is the fastest path while it has never been
@@ -173,6 +169,10 @@ extension ViewerModel {
     /// which asks first.
     func removeDisplay(_ displayID: UInt32) {
         let transport = daemonTransport
+        // Named now: by the time a refusal is read the display may have a different position
+        // in the list, or be gone.
+        let name = displays.first { $0.id == displayID }
+            .map { ViewerStyle.displayTitle($0, among: stages) } ?? "display \(displayID)"
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 var request = Request(cmd: "pool.remove")
@@ -183,6 +183,9 @@ extension ViewerModel {
                     throw SpaceOError.badRequest(response.error ?? "pool.remove failed")
                 }
                 await MainActor.run { [weak self] in
+                    if self?.actionFailure?.subject == .removeDisplay(displayID) {
+                        self?.actionFailure = nil
+                    }
                     self?.appendEvent(
                         severity: .warning,
                         title: "Virtual display removed",
@@ -191,7 +194,12 @@ extension ViewerModel {
                 }
             } catch {
                 await MainActor.run { [weak self] in
-                    self?.recordControlPlaneActionFailure("Display removal failed", error: error)
+                    self?.recordControlPlaneActionFailure(
+                        "Couldn't remove \(name)", error: error,
+                        subject: .removeDisplay(displayID))
+                    // The refusal may be the first sign of a safety stop; read it now rather
+                    // than at the next poll so the notice explains itself.
+                    self?.refreshControlPlane(afterMutation: true)
                 }
             }
         }

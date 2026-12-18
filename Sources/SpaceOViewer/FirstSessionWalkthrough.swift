@@ -154,7 +154,7 @@ struct FirstSessionWalkthrough: View {
             VStack(spacing: 9) {
                 Text("Your Mac, still yours.")
                     .font(.system(size: 34, weight: .bold))
-                Text("SpaceO gives AI agents their own screens so you can keep using yours.")
+                Text("AI agents get their own screens.")
                     .font(.system(size: 17))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: 390)
@@ -162,9 +162,9 @@ struct FirstSessionWalkthrough: View {
             .multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 14) {
                 feature("rectangle.on.rectangle", ViewerStyle.accent, "Follow each task",
-                        "Choose a session to see its apps and what the agent is doing.")
+                        "Watch any session live.")
                 feature("hand.raised.fill", ViewerStyle.attention, "Step in when needed",
-                        "Take control, handle the request and hand the screen back.")
+                        "Take control, then hand back.")
             }
             .padding(20)
             .frame(maxWidth: 456, alignment: .leading)
@@ -176,13 +176,12 @@ struct FirstSessionWalkthrough: View {
     private var accessPage: some View {
         VStack(alignment: .leading, spacing: 18) {
             pageHeader("Allow access",
-                       "macOS asks before one app can see or drive another. Each switch takes a "
-                           + "moment, and SpaceO walks you through it.")
+                       "macOS needs your OK for each.")
             VStack(spacing: 10) {
                 accessCard(.screenRecording, "Screen Recording",
-                           "So the Viewer can show you what agents see.")
+                           "See what agents see.")
                 accessCard(.accessibility, "Accessibility",
-                           "So you can take control of a session.")
+                           "Take control of a session.")
                 serviceCard
             }
         }
@@ -191,8 +190,7 @@ struct FirstSessionWalkthrough: View {
     private var agentsPage: some View {
         VStack(alignment: .leading, spacing: 18) {
             pageHeader("Connect your agent",
-                       "One click adds SpaceO to the tools you use. Restart the tool afterwards, "
-                           + "then ask it to use SpaceO.")
+                       "Connect a tool, then restart it.")
             VStack(spacing: 0) {
                 AgentConnectionsList()
                     .padding(.horizontal, 14)
@@ -217,8 +215,7 @@ struct FirstSessionWalkthrough: View {
             VStack(spacing: 8) {
                 Text("You're all set")
                     .font(.system(size: 28, weight: .bold))
-                Text("Sessions show up in the sidebar as agents start them. To see one now, open "
-                     + "TextEdit on a virtual display — nothing appears on your screen.")
+                Text("Sessions appear in the sidebar as agents start them.")
                     .font(.title3)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -243,7 +240,7 @@ struct FirstSessionWalkthrough: View {
             .disabled(model.connectivity != .connected || model.walkthroughLaunchInFlight
                       || model.walkthroughSessionCreated)
             if model.connectivity != .connected {
-                Text("Start SpaceO first (step 2).")
+                Text("Start SpaceO first.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -348,9 +345,8 @@ struct FirstSessionWalkthrough: View {
     private var serviceCard: some View {
         let running = model.connectivity == .connected
         return card(symbol: "server.rack", tint: running ? .green : .orange,
-                    title: "SpaceO service",
-                    detail: running ? "Running in the background."
-                        : "Creates the virtual displays agents work on.") {
+                    title: "SpaceO",
+                    detail: "Creates agents' displays.") {
             if running {
                 Label("Running", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
