@@ -175,16 +175,18 @@ public final class Stage: @unchecked Sendable {
     private static let identities = DisplayIdentityAllocator.shared
     private static let identityNotRetired =
         "; its display identity could not be retired in display-identities.json and may be offered again after a restart"
-    private static let hostHealth = DisplayHostHealth(graphIsIdle: {
+    private static let hostHealth = DisplayHostHealth(graphState: {
         // No journal I/O under the sampler lock. The pending marker blocks deferral before
         // attach, and ownership overlaps that marker through publication and retirement.
-        graphIsIdle(status: lease.cachedStatus,
+        graphState(status: lease.cachedStatus,
                      hasOwners: ownership.lock.withLock { !ownership.displayIDs.isEmpty },
                      hasDeferred: !lifecycle.deferredRetirementDisplayIDs.isEmpty)
     }, onFailure: { reason in lifecycle.trip(reason) })
 
-    static func graphIsIdle(status: DisplaySafetyStatus?, hasOwners: Bool, hasDeferred: Bool) -> Bool {
-        status?.allowsCreation == true && !hasOwners && !hasDeferred
+    static func graphState(status: DisplaySafetyStatus?, hasOwners: Bool,
+                           hasDeferred: Bool) -> DisplayHostHealth.GraphState {
+        guard status?.allowsCreation == true, !hasDeferred else { return .unverified }
+        return hasOwners ? .published : .idle
     }
 
     /// Status reads never start sampling or touch the display server.
@@ -254,6 +256,7 @@ public final class Stage: @unchecked Sendable {
     private let onlineDisplayIDsProvider: @Sendable () throws -> [CGDirectDisplayID]
     private let configurationProvider: @Sendable () throws -> UserDisplayConfiguration?
     private let reconfigurationReadiness: @Sendable (TimeInterval) throws -> Void
+    private let allocationHealthCheck: @Sendable () throws -> Void
     private let reconfigurationCheck: @Sendable () throws -> Void
     private let retirementNow: @Sendable () -> DispatchTime
     private let fallbackRetirementCompletion: (@Sendable () -> Void)?
@@ -483,6 +486,7 @@ public final class Stage: @unchecked Sendable {
         self.onlineDisplayIDsProvider = { try Self.checkedOnlineDisplayIDs() }
         self.configurationProvider = { try Self.checkedUserDisplayConfiguration() }
         self.reconfigurationReadiness = { try Self.hostHealth.requireSettledForReconfiguration(timeout: $0) }
+        self.allocationHealthCheck = { try Self.checkActiveHostHealth() }
         self.reconfigurationCheck = {
             try Self.checkActiveHostHealth()
             try Self.hostHealth.requireStillSettledForReconfiguration()
@@ -504,6 +508,7 @@ public final class Stage: @unchecked Sendable {
         coordinator: DisplayLifecycleCoordinator = DisplayLifecycleCoordinator(),
         configuration: @escaping @Sendable () throws -> UserDisplayConfiguration? = { nil },
         reconfigurationReadiness: @escaping @Sendable (TimeInterval) throws -> Void = { _ in },
+        allocationHealthCheck: @escaping @Sendable () throws -> Void = {},
         reconfigurationCheck: @escaping @Sendable () throws -> Void = {},
         retirementNow: @escaping @Sendable () -> DispatchTime = { DispatchTime.now() },
         fallbackRetirementCompletion: (@Sendable () -> Void)? = nil,
@@ -514,6 +519,7 @@ public final class Stage: @unchecked Sendable {
         onlineDisplayIDsProvider = onlineDisplayIDs
         configurationProvider = configuration // Safe tests inject values, never WindowServer.
         self.reconfigurationReadiness = reconfigurationReadiness
+        self.allocationHealthCheck = allocationHealthCheck
         self.reconfigurationCheck = reconfigurationCheck
         self.retirementNow = retirementNow
         self.fallbackRetirementCompletion = fallbackRetirementCompletion
@@ -574,7 +580,7 @@ public final class Stage: @unchecked Sendable {
     /// Refuse publishing a slot after any lifecycle failure. Allocation uses publication-time
     /// Space IDs, so claiming it never introduces another synchronous display query.
     func requireAllocationReady() throws {
-        try requireHostHealth()
+        try allocationHealthCheck()
         try coordinator.check()
         guard isValid else { throw SpaceOError.stageCreationFailed("display is no longer valid") }
     }
@@ -584,7 +590,7 @@ public final class Stage: @unchecked Sendable {
     func checkAdditionalAttachment() throws { try reconfigurationCheck() }
 
     func requireHostHealth() throws {
-        if usesLiveLease { try Self.checkActiveHostHealth() }
+        try allocationHealthCheck()
     }
 
     private struct RetirementBudgetDeferral: Error {}

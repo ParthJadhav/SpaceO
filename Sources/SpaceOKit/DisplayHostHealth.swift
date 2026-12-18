@@ -9,7 +9,7 @@ public struct DisplayHostHealthReport: Codable, Sendable, Equatable {
     public var swapinsDelta: UInt64?
     public var swapoutsDelta: UInt64?
     public var unavailableInput: String?
-    /// Resource refusal or expired evidence on a proven idle graph. No mutation is authorized.
+    /// Resource refusal on a verified graph or expired idle evidence. No mutation is authorized.
     public var temporaryRefusal: Bool? = nil
 
     /// One independent interval. No lifecycle lease, display IPC, persistent latch or override.
@@ -151,7 +151,8 @@ final class DisplayHostHealth: @unchecked Sendable {
     private var current = DisplayHostHealthReport(state: .unknown, reasons: ["not_sampled"])
     private let sample: @Sendable () throws -> DisplayHostHealthSample
     private let now: @Sendable () -> TimeInterval
-    private let graphIsIdle: @Sendable () -> Bool
+    enum GraphState: Sendable { case unverified, idle, published }
+    private let graphState: @Sendable () -> GraphState
     private var latched: Bool { current.state == .blocked && current.temporaryRefusal != true }
     private let onFailure: @Sendable (String) -> Void
     private let waitForReconfiguration: @Sendable (DispatchSemaphore, DispatchTime) -> Void
@@ -159,7 +160,7 @@ final class DisplayHostHealth: @unchecked Sendable {
     init(testingOverride: Bool = DisplayTestingPolicy.enabled(),
          sample: @escaping @Sendable () throws -> DisplayHostHealthSample = { try DisplayHostHealthSampler.capture() },
          now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-         graphIsIdle: @escaping @Sendable () -> Bool = { false },
+         graphState: @escaping @Sendable () -> GraphState = { .unverified },
          onFailure: @escaping @Sendable (String) -> Void = { _ in },
          waitForReconfiguration: @escaping @Sendable (DispatchSemaphore, DispatchTime) -> Void = {
              _ = $0.wait(timeout: $1)
@@ -167,7 +168,7 @@ final class DisplayHostHealth: @unchecked Sendable {
         self.testingOverride = testingOverride
         self.sample = sample
         self.now = now
-        self.graphIsIdle = graphIsIdle
+        self.graphState = graphState
         self.onFailure = onFailure
         self.waitForReconfiguration = waitForReconfiguration
         initialDecision.enter()
@@ -199,14 +200,18 @@ final class DisplayHostHealth: @unchecked Sendable {
         }
         let observed = report
         guard observed.state == .ready else {
-            throw Self.healthRefusal(observed)
+            let refusal = Self.healthRefusal(observed)
+            if observed.temporaryRefusal == true {
+                throw ReconfigurationSettlingRefusal(underlyingError: refusal)
+            }
+            throw refusal
         }
     }
 
     private static func healthRefusal(_ report: DisplayHostHealthReport) -> SpaceOError {
         let detail = report.reasons.contains("swap_activity") ? " (\(report.swapSummary))" : ""
         let advice = report.temporaryRefusal == true
-            ? "no display was changed. Wait for two quiet intervals and retry"
+            ? "display changes paused. Wait for two quiet intervals and retry"
             : "retain the display owner and inspect docs/DISPLAY_SAFETY.md"
         return .stageCreationFailed("host health refused: " + report.reasons.joined(separator: ", ")
             + (report.unavailableInput.map { " (unavailable input: \($0))" } ?? "")
@@ -346,6 +351,19 @@ final class DisplayHostHealth: @unchecked Sendable {
         }
     }
 
+    /// A burst of reads from old swap does not invalidate a verified display. Keep the
+    /// owner and sampler alive, but refuse work until fresh evidence permits it. Writes
+    /// to swap or pressure with an attached display still require operator recovery.
+    private func canDefer(_ report: DisplayHostHealthReport) -> Bool {
+        switch graphState() {
+        case .unverified: return false
+        case .idle: return report.reasons.allSatisfy { $0 == "swap_activity" || $0 == "memory_pressure" }
+        case .published:
+            return report.reasons == ["swap_activity"] && report.swapoutsDelta == 0
+                && report.memoryPressure == 1
+        }
+    }
+
     func accept(_ next: DisplayHostHealthSample) {
         guard !testingOverride else { return acceptOverride(next) }
         // Check the independent deadline even when the watchdog has not had its next tick.
@@ -369,11 +387,12 @@ final class DisplayHostHealth: @unchecked Sendable {
             // captures' helper budgets to the policy's maximum sampling interval.
             lastAttempt = next.uptime
             // Known pressure does not need another five seconds to refuse admission.
-            if next.pressure == 4 || (next.pressure == 2 && !graphIsIdle()) {
+            if next.pressure == 4 || (next.pressure == 2 && graphState() != .idle) {
                 failed = "memory_pressure"
             } else if let previous {
                 do {
                     let assessment = try DisplayHostHealthSample.assess(previous, next)
+                    let recovering = current.temporaryRefusal == true
                     current = assessment
                     reportedAt = next.uptime
                     if assessment.state == .ready, let cpu = assessment.colorsyncCPUPercent,
@@ -381,11 +400,12 @@ final class DisplayHostHealth: @unchecked Sendable {
                        settlingAfter.map({ previous.uptime > $0 && next.uptime > $0 }) ?? true {
                         consecutiveSettledSamples = min(2, consecutiveSettledSamples + 1)
                     } else { consecutiveSettledSamples = 0 }
-                    if assessment.state == .blocked,
-                       assessment.reasons.allSatisfy({ $0 == "swap_activity" || $0 == "memory_pressure" }),
-                       graphIsIdle() {
-                        // Still refuse this interval. Keep sampling only when ownership and
-                        // the journal prove the graph is idle. No stored failure is cleared.
+                    if assessment.state == .ready, recovering, consecutiveSettledSamples < 2 {
+                        // A single quiet sample cannot resume input or release an owner.
+                        current.state = .blocked
+                        current.reasons = ["waiting_for_quiet_intervals"]
+                        current.temporaryRefusal = true
+                    } else if assessment.state == .blocked, canDefer(assessment) {
                         current.temporaryRefusal = true
                         finishInitialDecision()
                     } else if assessment.state == .blocked {
@@ -412,7 +432,7 @@ final class DisplayHostHealth: @unchecked Sendable {
             // This runs only after a completed observation. A stuck worker, hard refusal,
             // pending mutation/live case or outstanding waiter can never be reset here.
             if failed == nil, settledLocked() || current.temporaryRefusal == true,
-               reconfigurationWaiters.isEmpty, graphIsIdle() {
+               reconfigurationWaiters.isEmpty, graphState() == .idle {
                 if let idleSince, next.uptime - idleSince >= 30 {
                     timer?.cancel()
                     timer = nil
@@ -507,7 +527,7 @@ final class DisplayHostHealth: @unchecked Sendable {
             guard time - observed > 10 else { return false }
             // An idle machine can wake after the observation window. Discard the old
             // baseline. A stuck worker, a live owner or an unresolved marker still trips.
-            guard !latched, graphIsIdle() else { return true }
+            guard !latched, graphState() == .idle else { return true }
             reportedAt = nil
             previous = nil
             idleSince = nil

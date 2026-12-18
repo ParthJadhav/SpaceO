@@ -7,6 +7,14 @@ final class DisplaySafetyTests: XCTestCase {
         private let lock = NSLock()
         private var value = 0
         var count: Int { lock.withLock { value } }
+        private var paused = true
+        func resume() { lock.withLock { paused = false } }
+        func checkPause() throws {
+            if lock.withLock({ value += 1; return paused }) {
+                throw DisplayHostHealth.ReconfigurationSettlingRefusal(
+                    underlyingError: .stageCreationFailed("swap_activity"))
+            }
+        }
         func refuse() throws {
             lock.withLock { value += 1 }
             throw SpaceOError.stageCreationFailed("injected sticky health failure")
@@ -36,6 +44,75 @@ final class DisplaySafetyTests: XCTestCase {
         XCTAssertEqual(health.count, 1, "no automatic retry after the first refusal")
         XCTAssertEqual(pool.displayCount, 1)
         XCTAssertEqual(backing.invalidationCount, 0, "retain the display owner on failure")
+        await manager.stopJanitor()
+    }
+
+    func testPageInsBetweenAttachmentAndSlotPublicationKeepTheOwnerForCleanup() async throws {
+        for preset in ["shared", "exclusive"] {
+            let backing = DisplayBacking(displayID: 90_083)
+            let checks = HealthCheckCount()
+            let stage = Stage(testingBacking: backing,
+                onlineDisplayIDs: { backing.isAttached ? [backing.displayID] : [] },
+                allocationHealthCheck: { try checks.checkPause() })
+            let pool = DisplayPool(stageFactory: { _, _, _, _ in stage })
+            let manager = SessionManager(pool: pool, runJanitor: false,
+                sessionFactory: { AgentSession(id: $0, slot: $1) })
+            var request = TestController.createRequest()
+            request.preset = preset
+            let refused = await manager.handle(request)
+            XCTAssertEqual(refused.errorCode, "display_creation_failed")
+            XCTAssertEqual(pool.displayCount, 1)
+            XCTAssertEqual(pool.sessionCount, 0)
+            XCTAssertEqual(backing.invalidationCount, 0)
+            checks.resume()
+            var stop = Request(cmd: "daemon.stop")
+            stop.operatorScope = true
+            let stopped = await manager.handle(stop)
+            XCTAssertTrue(stopped.ok, stopped.error ?? "")
+            XCTAssertEqual(pool.displayCount, 0)
+            XCTAssertEqual(backing.invalidationCount, 1)
+        }
+    }
+
+    func testTemporaryRefusalPreservesIdleCleanupAndShutdown() async throws {
+        let backing = DisplayBacking(displayID: 90_082)
+        let stage = Stage(testingBacking: backing, onlineDisplayIDs: { backing.isAttached ? [backing.displayID] : [] })
+        let pool = DisplayPool(stageFactory: { _, _, _, _ in stage })
+        let slot = try pool.allocate()
+        XCTAssertTrue(pool.release(slot, retainEmpty: true))
+        let checks = HealthCheckCount()
+        let manager = SessionManager(pool: pool, runJanitor: false, idleDisplayGraceNanoseconds: 0,
+            retainedIdleDisplayCount: 0, hostHealthCheck: { try checks.checkPause() },
+            sessionFactory: { AgentSession(id: $0, slot: $1) })
+        await manager.startJanitor()
+        let admitted = await manager.admitJanitorPass()
+        let running = await manager.janitorIsRunning
+        XCTAssertFalse(admitted)
+        XCTAssertTrue(running)
+        var stop = Request(cmd: "daemon.stop")
+        stop.operatorScope = true
+        let refused = await manager.handle(stop)
+        XCTAssertFalse(refused.ok)
+        XCTAssertEqual(refused.errorCode, "display_creation_failed")
+        let before = checks.count
+        await manager.scheduleIdleDisplayRetirement()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while checks.count == before, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertGreaterThan(checks.count, before)
+        XCTAssertEqual(backing.invalidationCount, 0)
+        checks.resume()
+        let eligible = await manager.admitJanitorPass()
+        XCTAssertTrue(eligible)
+        let timeout = ContinuousClock.now + .seconds(8)
+        while pool.displayCount != 0, ContinuousClock.now < timeout {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(pool.displayCount, 0)
+        XCTAssertEqual(backing.invalidationCount, 1)
+        let stopped = await manager.handle(stop)
+        XCTAssertTrue(stopped.ok, stopped.error ?? "")
         await manager.stopJanitor()
     }
 

@@ -104,12 +104,19 @@ graph, how long a caller waits, and what happens when a change cannot be verifie
   alone read back pages swapped out earlier; a long-running Mac with old swap does this
   occasionally at normal pressure (#64, #71), so a small number is not refused. These are conservative admission thresholds, not macOS
   diagnostic criteria. A verified idle graph requires a ready, acquired journal, no pending
-  work and no owned or deferred display. Only then can paging or warning-level pressure
-  (level 2) refuse temporarily. Expired idle observations are discarded and reported as
-  unknown with `hostHealth.temporaryRefusal`. Attachment needs two whole quiet intervals
-  with normal pressure at both endpoints. Critical pressure, a stuck sampler, unreadable
-  counters, clock reversal and ColorSync overload still latch, even while idle. The hard
-  failure policy also applies with an unresolved marker or a display owner.
+  work and no owned or deferred display. Only an idle graph permits temporary refusals
+  for swap-outs or warning pressure (level 2). Expired idle observations are discarded
+  and reported as unknown with `hostHealth.temporaryRefusal`.
+  A verified attached display can also pause temporarily for more than 1,024 swap-ins
+  alone. Both endpoints must show normal pressure, with zero swap-outs, no other fault,
+  a ready journal and no deferred removal. Work stays blocked through two consecutive
+  qualifying intervals below 25% ColorSync CPU. A pause before slot assignment keeps
+  the empty screen in the pool. The janitor skips paused passes and an expired idle
+  timer checks admission again after five seconds if no retirement has been attempted.
+  An actual failed removal is never retried by that timer.
+  Unknown ownership, pending mutations, live cases and deferred removals exclude this
+  recovery. Critical pressure, a stuck sampler, unreadable counters, clock reversal
+  and ColorSync overload still latch, even while idle.
   Existing latches never clear automatically. After 30 seconds of settled or temporarily
   refused samples with an idle graph and no reconfiguration waiters, the sampler stops. The next creation
   requires fresh evidence. The independent `spaceo doctor --sample-health` preview never
@@ -145,7 +152,7 @@ graph, how long a caller waits, and what happens when a change cannot be verifie
   three seconds or a passing result older than ten seconds. There is one sampler, no replacement
   worker, no automatic reset, and no acceptance of a late result after refusal.
   Active commands, reuse, janitor work, and retirement refuse after failure. The timed janitor
-  stops after its first host-health refusal; passive diagnostics remain available without
+  stops after a persistent host-health refusal. Passive diagnostics remain available without
   repeating the same maintenance admission every three seconds. The daemon retains
   display owners instead of exiting or attempting more graph changes. Cached diagnostics remain
   available; daemon replies and doctor JSON include `hostHealth` without report contents.

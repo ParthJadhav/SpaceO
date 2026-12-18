@@ -175,14 +175,8 @@ public final class DisplayPool: @unchecked Sendable {
         recentCreations.append(Date())
         let stage = try stageFactory("SpaceO display \(nextDisplayNumber)",
                                      dimensions.width, dimensions.height, hiDPI)
-        try stage.requireAllocationReady()
-        AgentActivity.claim(spaces: stage.retirementSpaces)
-
-        let occupancy = Occupancy(stage: stage,
-                                  capacity: configuredCapacity,
-                                  size: CGSize(width: Int(dimensions.width), height: Int(dimensions.height)))
-        displays.append(occupancy)
-        return occupancy.reserve(0)
+        return try publish(stage, capacity: configuredCapacity,
+                           size: CGSize(width: Int(dimensions.width), height: Int(dimensions.height)))
     }
 
     /// Reserve a whole new display for one session, optionally at a caller-chosen size.
@@ -215,10 +209,24 @@ public final class DisplayPool: @unchecked Sendable {
         recentCreations.append(Date())
         let stage = try stageFactory("SpaceO display \(nextDisplayNumber)",
                                      dimensions.width, dimensions.height, hiDPI)
-        try stage.requireAllocationReady()
+        return try publish(stage, capacity: 1, size: validatedSize)
+    }
+
+    /// Called under the allocation lock. A quiet interval can end after Stage has
+    /// verified attachment and before a slot is handed out. Keep that screen in the
+    /// pool for normal cleanup instead of losing its retry owner to deinit.
+    private func publish(_ stage: Stage, capacity: Int, size: CGSize) throws -> Slot {
+        let occupancy = Occupancy(stage: stage, capacity: capacity, size: size)
+        do {
+            try stage.requireAllocationReady()
+        } catch let pause as DisplayHostHealth.ReconfigurationSettlingRefusal {
+            guard stage.isValid else { throw pause.underlyingError }
+            occupancy.idleSince = retirementNow()
+            AgentActivity.claim(spaces: stage.retirementSpaces)
+            displays.append(occupancy)
+            throw pause
+        }
         AgentActivity.claim(spaces: stage.retirementSpaces)
-        let occupancy = Occupancy(stage: stage, capacity: 1,
-                                  size: validatedSize)
         displays.append(occupancy)
         return occupancy.reserve(0)
     }

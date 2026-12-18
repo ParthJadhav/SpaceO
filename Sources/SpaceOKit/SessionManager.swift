@@ -75,7 +75,14 @@ public actor SessionManager {
     /// Keep one reusable idle framebuffer; retire excess idle displays after a short grace.
     /// Explicit operator cleanup still retires every empty display.
     private let idlePolicy: DisplayPool.IdlePolicy
-    let hostHealthCheck: @Sendable () throws -> Void
+    private let maintenanceHealthCheck: @Sendable () throws -> Void
+
+    /// Only background maintenance needs to distinguish a pause from a permanent fault.
+    /// Keep command errors and recovery codes stable for CLI and MCP clients.
+    func hostHealthCheck() throws {
+        do { try maintenanceHealthCheck() }
+        catch let refusal as DisplayHostHealth.ReconfigurationSettlingRefusal { throw refusal.underlyingError }
+    }
     private static let defaultIdleRetentionNanoseconds: UInt64 = 300_000_000_000
     private static let defaultIdleDisplayGraceNanoseconds: UInt64 = 15_000_000_000
     private var displayLifecycleFailures: Set<CGDirectDisplayID> = []
@@ -135,7 +142,7 @@ public actor SessionManager {
         self.onlineDisplayIDs = { Stage.onlineDisplayIDs() }
         self.idlePolicy = .init(grace: Self.defaultIdleDisplayGraceNanoseconds,
                                 retention: Self.defaultIdleRetentionNanoseconds)
-        self.hostHealthCheck = { try Stage.checkActiveHostHealth() }
+        self.maintenanceHealthCheck = { try Stage.checkActiveHostHealth() }
         self.janitorEnabled = runJanitor
         guard runJanitor else { return }
         Task { [weak self] in await self?.startJanitor() }
@@ -178,7 +185,7 @@ public actor SessionManager {
         self.onlineDisplayIDs = { Stage.onlineDisplayIDs() }
         self.idlePolicy = .init(grace: Self.defaultIdleDisplayGraceNanoseconds,
                                 retention: Self.defaultIdleRetentionNanoseconds)
-        self.hostHealthCheck = { try Stage.checkActiveHostHealth() }
+        self.maintenanceHealthCheck = { try Stage.checkActiveHostHealth() }
         self.janitorEnabled = runJanitor
         guard runJanitor else { return }
         Task { [weak self] in await self?.startJanitor() }
@@ -226,7 +233,7 @@ public actor SessionManager {
         self.onlineDisplayIDs = onlineDisplayIDs
         self.idlePolicy = .init(grace: idleDisplayGraceNanoseconds,
                                 retention: retainedIdleDisplayCount > 0 ? idleRetentionNanoseconds : 0)
-        self.hostHealthCheck = hostHealthCheck
+        self.maintenanceHealthCheck = hostHealthCheck
         self.janitorEnabled = runJanitor
         guard runJanitor else { return }
         Task { [weak self] in await self?.startJanitor() }
@@ -280,7 +287,7 @@ public actor SessionManager {
         self.onlineDisplayIDs = onlineDisplayIDs
         self.idlePolicy = .init(grace: idleDisplayGraceNanoseconds,
                                 retention: retainedIdleDisplayCount > 0 ? idleRetentionNanoseconds : 0)
-        self.hostHealthCheck = hostHealthCheck
+        self.maintenanceHealthCheck = hostHealthCheck
         self.janitorEnabled = runJanitor
         guard runJanitor else { return }
         Task { [weak self] in await self?.startJanitor() }
@@ -309,7 +316,7 @@ public actor SessionManager {
                     return
                 }
                 guard let self else { return }
-                guard await self.admitJanitorPass() else { return }
+                guard await self.admitJanitorPass() else { continue }
                 do {
                     _ = try await self.runJanitorPass()
                 } catch {
@@ -332,8 +339,11 @@ public actor SessionManager {
         // detached-record recovery must keep running.
         guard pool.displayCount > 0 else { return true }
         do {
-            try hostHealthCheck()
+            try maintenanceHealthCheck()
             return true
+        } catch is DisplayHostHealth.ReconfigurationSettlingRefusal {
+            // Skip this pass. The existing timer will check again after the interval.
+            return false
         } catch {
             DaemonLog.shared.event("janitor.paused-host-health", [
                 "error": error.localizedDescription,
@@ -569,9 +579,15 @@ public actor SessionManager {
         let orphanGrace = try reclamationPolicy.orphanGrace(requested: orphanGraceSeconds)
         // The pool reuses a display that still has a free tile, and only builds a new one
         // when they are all full.
-        let slot = try await performDisplayWork { pool in
-            if let exclusive { return try pool.allocateExclusive(size: exclusive) }
-            return try pool.allocate()
+        let slot: DisplayPool.Slot
+        do {
+            slot = try await performDisplayWork { pool in
+                if let exclusive { return try pool.allocateExclusive(size: exclusive) }
+                return try pool.allocate()
+            }
+        } catch let pause as DisplayHostHealth.ReconfigurationSettlingRefusal {
+            scheduleIdleDisplayRetirement()
+            throw pause.underlyingError
         }
         // The display may have finished attaching long after the caller went away.
         // Keep the verified screen reusable, without publishing an orphan or launching
@@ -1152,13 +1168,13 @@ public actor SessionManager {
         return report
     }
 
-    func scheduleIdleDisplayRetirement() {
+    func scheduleIdleDisplayRetirement(minimumDelay: UInt64 = 0) {
         idleDisplayRetirement?.cancel()
         idleDisplayRetirement = nil
         guard let delay = pool.nextIdleRetirement(idlePolicy) else { return }
         idleDisplayRetirement = Task { [weak self] in
             do {
-                try await Task.sleep(nanoseconds: delay)
+                try await Task.sleep(nanoseconds: max(delay, minimumDelay))
             } catch {
                 return
             }
@@ -1172,8 +1188,15 @@ public actor SessionManager {
         defer { gate.finish() }
         guard !Task.isCancelled else { return }
         idleDisplayRetirement = nil
-        guard pool.nextIdleRetirement(idlePolicy) != nil,
-              (try? hostHealthCheck()) != nil else { return }
+        guard pool.nextIdleRetirement(idlePolicy) != nil else { return }
+        do {
+            try maintenanceHealthCheck()
+        } catch is DisplayHostHealth.ReconfigurationSettlingRefusal {
+            // No retirement was attempted. Recheck eligibility and occupancy on a later
+            // sample, never spin on an expired timer or retry a failed removal.
+            scheduleIdleDisplayRetirement(minimumDelay: 5_000_000_000)
+            return
+        } catch { return }
         let policy = idlePolicy
         guard let failed = try? await performDisplayWork({ $0.retireExpiredDisplays(policy) }) else { return }
         displayLifecycleFailures.formUnion(failed)

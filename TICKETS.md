@@ -24,6 +24,16 @@ Status definitions:
 
 ## Active milestone
 
+### December 17 attached display blocked by page-ins
+
+- In verification — an installed 1.0.9 daemon reported 5,572 swap-ins, zero swap-outs
+  and normal pressure. It retained one empty display and refused normal shutdown.
+  The 1.1.0 source also persisted a fault for this sample with a published display.
+- The follow-up preserves the refusal until two quiet intervals have passed. It keeps
+  the cleanup timer and session janitor available and retains a just-attached display
+  when allocation pauses. Unsafe graph states and existing persistent failures stay
+  blocked. See [display safeguards](docs/DISPLAY_SAFETY.md).
+
 ### December 17 release 1.1.0
 
 - In verification — [Viewer redesign and multi-agent fixes](docs/RELEASE_NOTES_1.1.0.md).
