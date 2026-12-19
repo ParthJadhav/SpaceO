@@ -381,6 +381,7 @@ func runDoctor() -> Never {
     report.displaySafety = Stage.displaySafetyStatus()
     report.hostHealthPreview = preview
     report.displayInventoryAvailable = inventory != nil
+    report.pointerCrossings = inventory?.pointerCrossings
     report.displayAdmissionFailure = inventory == nil ? "Display inventory is unavailable or timed out" : inventory?.admissionFailure
     report.displayIdentityResidue = DisplayIdentityResidue.scan()
     let doctorOK = effectiveCanDrive && (!daemonIsRunning || daemonMatchesCLI == true)
@@ -559,6 +560,9 @@ func doctorPayload(report: DoctorReport, ok: Bool, capabilities: Capabilities,
         "daemon": daemonPayload,
         "displays": [
             "inventoryAvailable": report.displayInventoryAvailable,
+            "pointerCrossings": report.pointerCrossings.flatMap {
+                try? JSONSerialization.jsonObject(with: Wire.encoder.encode($0))
+            } ?? NSNull(),
             "spaceO": report.spaceODisplayIDs,
             "orphanedSpaceO": report.orphanedDisplayIDs,
             "daemonDeferredRetirement": report.deferredRetirementDisplayIDs,
