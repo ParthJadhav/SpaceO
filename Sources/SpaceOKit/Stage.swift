@@ -936,6 +936,7 @@ public final class Stage: @unchecked Sendable {
         public let userActive: [UInt32]
         public let mirrored: [UInt32]
         public let spaceO: [UInt32]
+        public let pointerCrossings: [PointerCrossing]?
         public let admissionFailure: String?
     }
 
@@ -950,9 +951,13 @@ public final class Stage: @unchecked Sendable {
             }
             let configuration = userConfiguration(online: online, active: active, main: CGMainDisplayID())
             let users = configuration.displays.map(\.id)
+            let virtual = online.filter { !users.contains($0) }
+            let crossings = PointerCrossing.measure(
+                users: configuration.displays.filter(\.active).map { ($0.id, $0.bounds) },
+                virtual: virtual.filter(active.contains).map { ($0, CGDisplayBounds($0)) })
             return DisplayInventory(userOnline: users, userActive: users.filter { active.contains($0) },
                                     mirrored: users.filter { CGDisplayIsInMirrorSet($0) != 0 },
-                                    spaceO: online.filter { !users.contains($0) },
+                                    spaceO: virtual, pointerCrossings: crossings,
                                     admissionFailure: admissionFailure(configuration: configuration,
                                         rejectedLayout: rejectedLayout, foreignDisplayIDs: []))
         }

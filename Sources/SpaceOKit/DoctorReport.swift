@@ -83,6 +83,7 @@ public struct DoctorReport: Sendable {
     public var displayIdentityResidue: DisplayIdentityResidue? = nil
 
     public var displayInventoryAvailable = true
+    public var pointerCrossings: [PointerCrossing]?
     public var displayAdmissionFailure: String?
     public var hostHealthPreview: DisplayHostHealthReport?
 
@@ -228,6 +229,18 @@ public struct DoctorReport: Sendable {
             lines.append(Self.row("display mirroring", mirroredDisplayIDs.isEmpty ? "off"
                 : "on (display ids \(Self.ids(mirroredDisplayIDs)))"))
             lines.append(Self.row("SpaceO display ids", Self.ids(spaceODisplayIDs)))
+            if !spaceODisplayIDs.isEmpty {
+                if let pointerCrossings {
+                    for crossing in pointerCrossings {
+                        lines.append(Self.row("pointer crossing", crossing.summary))
+                    }
+                    if !pointerCrossings.isEmpty {
+                        lines.append(Self.row("idle displays", "remove unused screens with `spaceo pool trim --operator`"))
+                    }
+                } else {
+                    lines.append(Self.row("pointer crossings", "unknown"))
+                }
+            }
         } else {
             lines.append(Self.row("display inventory", "unknown"))
         }
