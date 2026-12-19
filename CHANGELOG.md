@@ -11,6 +11,11 @@ All notable user-visible changes are recorded here. SpaceO follows
 - `spaceo doctor` identifies the edges where the pointer can cross from your desktop onto
   an active virtual display. The check only reads the current display arrangement.
 
+### Fixed
+
+- Display creation failures now point to `spaceo doctor`. The agent playbook distinguishes
+  these failures from pool limits so agents leave existing sessions alone on a safety refusal.
+
 ## [1.1.1] - 2026-12-18
 
 Version 1.1.0 was tagged but not published. Its changes first ship in 1.1.1.

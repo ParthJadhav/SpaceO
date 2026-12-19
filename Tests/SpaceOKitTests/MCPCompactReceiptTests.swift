@@ -307,6 +307,18 @@ final class MCPCompactReceiptTests: XCTestCase {
         XCTAssertFalse(text.contains("`spaceo ax`"), text)
     }
 
+    func testDisplayCreationFailurePointsToDoctorWithoutAnAutomaticRetry() {
+        let response = Response.failure(SpaceOError.stageCreationFailed("host health refused"))
+        XCTAssertEqual(response.errorCode, "display_creation_failed")
+        XCTAssertEqual(response.nextAction, "spaceo doctor --json")
+        XCTAssertNil(response.recovery)
+        XCTAssertNil(response.retryAfterSeconds)
+        let text = MCPServer.renderFailure(response)
+        XCTAssertTrue(text.contains("host health refused"), text)
+        XCTAssertTrue(text.contains("next action: ask the user to run `spaceo doctor`"), text)
+        XCTAssertFalse(text.contains("spaceo_pool_status"), text)
+    }
+
     func testCapacityFailuresNameRetryAndHolders() {
         var response = Response(ok: false)
         response.errorCode = "resource_limit"
