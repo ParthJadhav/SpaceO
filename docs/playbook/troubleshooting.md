@@ -3,7 +3,7 @@
 Every SpaceO failure is structured: it starts with `[errorCode]`, carries for the common codes a
 `recovery` object `{tool, arguments, then}` you can execute as-is (the session and window you
 named are already filled in), otherwise a `next action:` line naming the tool to call or what to
-ask the user, and ends with a `trace:` id. Run the recovery once, then retry once. If the same
+ask the user, and ends with a `trace:` id. For nonterminal codes, run the recovery once, then retry once. If the same
 code repeats, stop and report it, including the trace id. The human-facing symptom tables live in the repository's
 `docs/TROUBLESHOOTING.md`; this is the agent-facing subset.
 
@@ -28,7 +28,8 @@ code repeats, stop and report it, including the trace id. The human-facing sympt
 | `isolation_requirements_unmet` | You asked for `strict` or `require_isolation` coverage the host cannot observe | Terminal. Drop the requirement or report that the host cannot satisfy it |
 | `unknown_session` | No session with that id | `spaceo_session_list`; create one if needed |
 | `capability_unavailable` | This macOS build lacks a required private API | Terminal. Tell the user to run `spaceo doctor` |
-| `display_creation_failed`, `resource_limit` | The pool could not allocate a display or is at its bounds | Destroy sessions you no longer need. When the failure says `retry after Ns; held by: …`, the holders are named (abandoned ones say when they free up); retry after that delay. `spaceo_pool_status` shows capacity |
+| `display_creation_failed` | SpaceO could not create or verify a display. A safety check may have refused the operation | Terminal. Stop and report the reason and trace ID. Ask the user to run `spaceo doctor` for a read-only check. Do not destroy sessions or retry creation |
+| `resource_limit` | The pool reached a session, display or creation rate limit | Check `spaceo_pool_status`. For a rate limit, wait for the indicated delay. For a full pool, release only your own unused sessions or wait for the named holders to free capacity before retrying |
 | `session_detached` | A daemon restart detached your session; its apps are quit after the recovery grace | The lease is dropped for you. `spaceo_session_create` a new session (a new name, or omit it) and reopen your apps |
 | `daemon_outdated` | The running daemon is an older build than this MCP server and does not know the command | Terminal. Ask the user to run `spaceo daemon restart --operator` |
 | `launch_failed` | The app could not be launched | Terminal. Check the app name, bundle id, or path |

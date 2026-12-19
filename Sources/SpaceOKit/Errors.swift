@@ -221,7 +221,8 @@ public enum SpaceOError: Error, CustomStringConvertible, LocalizedError, Equatab
     }
     public var nextAction: String? {
         switch self {
-        case .accessibilityDenied, .screenRecordingDenied, .unavailable: return "spaceo doctor --json"
+        case .accessibilityDenied, .screenRecordingDenied, .unavailable, .stageCreationFailed:
+            return "spaceo doctor --json"
         case .staleSnapshot: return "spaceo ax --help"
         case .staleGeometry: return "spaceo windows --help"
         case .windowNotReady, .windowNotFound: return "spaceo windows --timeout 10 --help"
