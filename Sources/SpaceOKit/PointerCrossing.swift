@@ -28,7 +28,9 @@ public struct PointerCrossing: Encodable, Sendable, Equatable {
         var crossings: [Self] = []
         for (userID, user) in users {
             for (virtualID, screen) in virtual {
-                guard !user.intersects(screen) else { return nil }
+                // Shared edges have zero area, even if the intersection is non-null.
+                let overlap = user.intersection(screen)
+                if !overlap.isNull && overlap.width > 0 && overlap.height > 0 { return nil }
                 let edge: Edge
                 if user.maxX == screen.minX { edge = .right }
                 else if user.minX == screen.maxX { edge = .left }

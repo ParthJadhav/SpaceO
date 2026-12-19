@@ -21,6 +21,15 @@ final class PointerCrossingTests: XCTestCase {
         XCTAssertTrue(report.render().contains("spaceo pool trim --operator"))
     }
 
+    func testFullEdgeContactVersusOnePointOfOverlap() {
+        let panel = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let right = panel.offsetBy(dx: 100, dy: 0)
+        XCTAssertEqual(PointerCrossing.measure(users: [(1, panel)], virtual: [(2, right)]), [
+            PointerCrossing(userDisplayID: 1, spaceODisplayID: 2, edge: .right, start: 0, end: 100)
+        ])
+        XCTAssertNil(PointerCrossing.measure(users: [(1, panel)], virtual: [(2, right.offsetBy(dx: -1, dy: 0))]))
+    }
+
     func testGapsAndCornerContactAreNotSharedEdges() {
         XCTAssertEqual(PointerCrossing.measure(users: [(1, user)], virtual: [
             (2, CGRect(x: 0, y: 300, width: 900, height: 600)),
