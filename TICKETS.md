@@ -61,6 +61,9 @@ Status definitions:
 - In verification — [pointer-edge report and clearer display errors](docs/RELEASE_NOTES_1.1.2.md).
   The [preparation record](docs/validation/2026-12-22-release-1.1.2.md) tracks the release gates and
   the missing qualification.
+- Published 1.1.2 as latest from tag object `12f2d5a` (run 51059603563, first attempt). The
+  candidate and all five public downloads passed independent verification; see the
+  [publication record](docs/validation/2026-12-22-publication-1.1.2.md).
 
 ### December 18 release 1.1.1
 

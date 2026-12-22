@@ -146,15 +146,18 @@ approval, or instructing users to disable Gatekeeper or SIP.
 
 ## Current status
 
-Version `1.1.2` is **in preparation and unpublished**. On December 22, 2026 the owner instructed:
-**"Go ahead and create releases for all the changes we have merged"**. This is recorded as GO to
-construct the candidate, conditional on passing source, CI, signing, notarization,
-immutable-candidate and distribution checks. The full live suite, the computer-use matrix and
-signed-artifact behavior qualification are missing; the owner decides on that exception when
-approving the protected publication job. See the [1.1.2 notes](RELEASE_NOTES_1.1.2.md) and
-[preparation record](validation/2026-12-22-release-1.1.2.md).
+Version `1.1.2` is [published as latest](https://github.com/ParthJadhav/SpaceO/releases/tag/v1.1.2)
+as an **owner-directed release with a qualification exception**. On December 22, 2026 the owner
+instructed: **"Go ahead and create releases for all the changes we have merged"**. After the signed
+candidate was verified and the missing runs were listed, they instructed: **"Make it public"**. The
+exception covers the missing full live suite, computer-use matrix and signed-artifact behavior
+qualification. It does not relabel any missing run as passed or approve a runtime safety bypass.
+See the [1.1.2 notes](RELEASE_NOTES_1.1.2.md) and
+[preparation record](validation/2026-12-22-release-1.1.2.md). The exact signed candidate and all
+five unauthenticated public downloads passed provenance and distribution verification; see the
+[publication record](validation/2026-12-22-publication-1.1.2.md).
 
-Version `1.1.1` is [published as latest](https://github.com/ParthJadhav/SpaceO/releases/tag/v1.1.1)
+Version `1.1.1` remains [published for rollback](https://github.com/ParthJadhav/SpaceO/releases/tag/v1.1.1)
 as an **owner-directed release with a qualification exception**. On December 18, 2026 the
 owner instructed: **"fix and test all issues. Once done create a release"**. This is recorded as GO to construct and publish 1.1.1 from remote `main`,
 conditional on passing source, CI, signing, notarization, immutable-candidate and distribution
