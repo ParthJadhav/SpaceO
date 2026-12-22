@@ -149,8 +149,9 @@ emptied display for up to five minutes of reuse. Run `spaceo doctor --sample-hea
 current pressure, swap and ColorSync without creating a session. Explicit `spaceo pool trim --operator` retires idle displays without ending active
 sessions. New display creation is capped at 4/minute, 12/ten minutes and 32/rolling day.
 
-The [1.1.1 release notes](docs/RELEASE_NOTES_1.1.1.md) cover the new Viewer, recovery from
-the Viewer, multi-agent reliability fixes and testing limits. The first attempt on a conflicting monitor layout may
+The [1.1.2 release notes](docs/RELEASE_NOTES_1.1.2.md) cover the pointer-edge report and clearer
+display errors. The [1.1.1 release notes](docs/RELEASE_NOTES_1.1.1.md) cover the new Viewer, recovery
+from the Viewer, multi-agent reliability fixes and testing limits. The first attempt on a conflicting monitor layout may
 still shift a display. SpaceO refuses that session even if it can restore the layout.
 
 **Or drive an app yourself from the CLI**

@@ -56,6 +56,12 @@ Status definitions:
   when allocation pauses. Unsafe graph states and existing persistent failures stay
   blocked. See [display safeguards](docs/DISPLAY_SAFETY.md).
 
+### December 22 release 1.1.2
+
+- In verification — [pointer-edge report and clearer display errors](docs/RELEASE_NOTES_1.1.2.md).
+  The [preparation record](docs/validation/2026-12-22-release-1.1.2.md) tracks the release gates and
+  the missing qualification.
+
 ### December 18 release 1.1.1
 
 - In verification — [Viewer redesign, recovery and multi-agent fixes](docs/RELEASE_NOTES_1.1.1.md).

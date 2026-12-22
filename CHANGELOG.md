@@ -6,6 +6,8 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-22
+
 ### Added
 
 - `spaceo doctor` identifies the edges where the pointer can cross from your desktop onto
