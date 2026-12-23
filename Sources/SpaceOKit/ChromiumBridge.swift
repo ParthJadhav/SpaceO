@@ -867,6 +867,14 @@ public actor ChromiumBridge {
     }
 
     private static func keyEvents(for combo: KeyCombo) throws -> [[String: Any]] {
+        // Chromium itself binds Shift-Forward Delete to Cut, which writes the shared pasteboard.
+        // Native delivery is unaffected: there AppKit turns the key into a plain forward delete.
+        guard !(combo.keyCode == 117 && combo.flags.contains(.maskShift)) else {
+            throw SpaceOError.unsupportedTarget(
+                "Shift-Forward Delete is Cut in Chromium and can overwrite the shared user "
+                + "pasteboard. Use forwarddelete to delete, or cmd+x to cut into the session "
+                + "clipboard.")
+        }
         let key = try devToolsKey(for: combo)
         let common: [String: Any] = [
             "windowsVirtualKeyCode": key.windowsVirtualKeyCode,

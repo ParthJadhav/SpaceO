@@ -874,6 +874,33 @@ final class ChromiumBridgeTests: XCTestCase {
         XCTAssertTrue(log.events.isEmpty)
     }
 
+    /// Chromium binds Shift-Forward Delete to Cut, which writes the user's shared pasteboard.
+    func testShiftForwardDeleteIsRefusedBeforeDispatch() async throws {
+        let log = CommandLog()
+        let bridge = ChromiumBridge(port: 1, commandExecutor: { method, _ in
+            log.append(method)
+            return [:]
+        })
+        for shortcut in ["shift+forwarddelete", "ctrl+shift+forwarddelete"] {
+            let combo = try KeyCombo.parse(shortcut)
+            let routes: [() async throws -> Void] = [
+                { try await bridge.key(combo) },
+                { try await ChromiumBridge.deliverKey(combo) { _ in log.append("deliverKey") } },
+            ]
+            for route in routes {
+                do {
+                    try await route()
+                    XCTFail("\(shortcut) must be refused")
+                } catch SpaceOError.unsupportedTarget(let reason) {
+                    XCTAssertTrue(reason.contains("shared user pasteboard"), reason)
+                } catch {
+                    XCTFail("clipboard refusal must precede binding/transport checks: \(error)")
+                }
+            }
+        }
+        XCTAssertTrue(log.events.isEmpty, "\(log.events)")
+    }
+
     func testGestureCleanupNeverReleasesOnAReboundPage() async throws {
         let server = try XCTUnwrap(FakeDevTools(behavior: .body { port in
             Self.listing([(id: "A", title: "one"), (id: "B", title: "two")], port: port)
