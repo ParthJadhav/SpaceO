@@ -92,6 +92,40 @@ class Fixture(unittest.TestCase):
                 health.assert_not_called()
                 spawn.assert_not_called()
 
+    def test_doctor_skips_the_release_lookup_unless_a_retained_build_lacks_the_flag(self):
+        # An inert CLI that cannot drive sessions, so the workload stops before starting a daemon.
+        report = json.dumps(dict(canDrive=False, canCapture=False, displaySafety=dict(state='ready'),
+            displays=dict(userActive=[], userOnline=[], mirroredUser=[], spaceO=[], orphanedSpaceO=[])))
+        for supported in (True, False):
+            with self.subTest(supported=supported), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for name in ('.build/process-resources', '.build/SpaceO Viewer.app/Contents/MacOS/SpaceOViewer',
+                             'scripts/host-health.py'):
+                    path = root / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.touch()
+                calls = root / 'calls'
+                binary = root / 'candidate'
+                binary.write_text(f'''#!/bin/sh
+case "$*" in
+  *--help*) echo "  --json  {'--no-update-check' if supported else ''}"; exit 0 ;;
+esac
+echo "$*" >> '{calls}'
+case "$*" in
+  *--no-update-check*) {'' if supported else 'echo "unknown option(s): --no-update-check" >&2; exit 2'} ;;
+esac
+echo '{report}'
+''')
+                binary.chmod(0o700)
+                with patch.object(live, 'ROOT', root), \
+                     patch.object(live.sys, 'argv', ['performance-live.py', str(root / 'report')]), \
+                     patch.dict(live.os.environ, {'SPACEO_LIVE_TESTS': '1',
+                         'SPACEO_PERF_CLI_BINARY': str(binary)}):
+                    with self.assertRaisesRegex(RuntimeError, 'prerequisites unavailable'):
+                        live.main()
+                expected = 'doctor --json --no-update-check' if supported else 'doctor --json'
+                self.assertEqual(calls.read_text().splitlines(), [expected] * 2, 'preflight and postflight')
+
     def test_focused_motion_keeps_static_baseline_and_explicit_coverage(self):
         self.assertEqual(live.viewer_modes({}), ("static", "animated", "scrolling"))
         for mode in ("animated", "scrolling"):
