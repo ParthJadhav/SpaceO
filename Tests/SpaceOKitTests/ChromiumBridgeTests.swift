@@ -777,6 +777,28 @@ final class ChromiumBridgeTests: XCTestCase {
         }
     }
 
+    func testPunctuationKeysReachThePageAsCharacters() async throws {
+        let keys: [(key: String, shifted: String, windows: Int, native: Int, code: String)] = [
+            (",", "<", 188, 43, "Comma"), (".", ">", 190, 47, "Period"), ("/", "?", 191, 44, "Slash"),
+            (";", ":", 186, 41, "Semicolon"), ("'", "\"", 222, 39, "Quote"),
+            ("[", "{", 219, 33, "BracketLeft"), ("]", "}", 221, 30, "BracketRight"),
+            ("\\", "|", 220, 42, "Backslash"), ("-", "_", 189, 27, "Minus"),
+            ("=", "+", 187, 24, "Equal"), ("`", "~", 192, 50, "Backquote"),
+        ]
+        XCTAssertEqual(keys.count, 11)
+        for key in keys {
+            try await assertKey(key.key, windows: key.windows, native: key.native,
+                                key: key.key, code: key.code, text: key.key)
+            try await assertKey("shift+" + key.key, windows: key.windows, native: key.native,
+                                key: key.shifted, code: key.code, modifiers: 8, text: key.shifted)
+            try await assertKey("cmd+" + key.key, windows: key.windows, native: key.native,
+                                key: key.key, code: key.code, modifiers: 4)
+        }
+        try await assertKey("plus", windows: 187, native: 24, key: "+", code: "Equal",
+                            modifiers: 8, text: "+")
+        try await assertKey("cmd+plus", windows: 187, native: 24, key: "+", code: "Equal", modifiers: 12)
+    }
+
     func testSpaceNavigationAndFunctionKeysReachThePage() async throws {
         try await assertKey("space", windows: 32, native: 49, key: " ", code: "Space", text: " ")
         try await assertKey("shift+space", windows: 32, native: 49, key: " ", code: "Space",

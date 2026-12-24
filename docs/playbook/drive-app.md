@@ -71,7 +71,11 @@ means no matching window was confirmed within the budget, not proof that no wind
   fields where it cannot confirm replacement. Native `cmd+a` selects via Accessibility when
   available; typing into that selection preserves the surrounding text. `submit: true` appends
   Return and reports it separately.
-- `spaceo_press_key` for combinations like `cmd+s`, `return`, `esc`. `hold_ms` (0–5000) holds
+- `spaceo_press_key` for combinations like `cmd+s`, `return`, `esc`. Punctuation works too:
+  ``, . / ; ' [ ] \ - = ` ``, with `plus` for `+` (`cmd+,`, `cmd+-`, `cmd+plus`). These are US
+  key positions, so another keyboard layout may hit a different key in native apps, and a
+  Command shortcut that is copy, cut or paste in that layout is refused; web pages always get
+  the US character. `hold_ms` (0–5000) holds
   the key; `action: down|up` for games and canvases — an unmatched `down` is released by the
   daemon after 10 s and reported.
 - `spaceo_run_steps` batches up to 16 of click, type, press_key, scroll, move, wait_for with

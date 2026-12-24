@@ -186,6 +186,21 @@ final class MCPToolTranslationTests: XCTestCase {
         XCTAssertThrowsError(try MCPServer.toolRequest(name: "spaceo_press_key", arguments: ["key": "a", "action": "hold"]))
     }
 
+    func testPunctuationKeysReachTheDaemonUnchangedAndAreAdvertised() throws {
+        for key in [",", ".", "/", ";", "'", "[", "]", "\\", "-", "=", "`", "plus", "cmd+,", "cmd+-", "cmd+plus"] {
+            for web in [false, true] {
+                let request = try MCPServer.toolRequest(name: "spaceo_press_key", arguments: ["key": key, "web": web])
+                XCTAssertEqual(request.cmd, "key", key)
+                XCTAssertEqual(request.key, key)
+                XCTAssertEqual(request.web, web, key)
+            }
+        }
+        let schema = try XCTUnwrap(MCPServer.toolSchemas.first { $0["name"] as? String == "spaceo_press_key" })
+        let description = try XCTUnwrap(schema["description"] as? String)
+        XCTAssertTrue(description.contains("punctuation"), description)
+        XCTAssertTrue(description.contains("\"plus\""), description)
+    }
+
     func testSessionCreateExtensionsAndScreenshotAnnotate() throws {
         let create = try MCPServer.toolRequest(
             name: "spaceo_session_create",

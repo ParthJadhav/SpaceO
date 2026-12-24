@@ -436,6 +436,8 @@ spaceo — give each agent its own screen, and leave the user's alone.
   spaceo type "text" [--web] [--replace] [--submit]
                                          --replace verifies native field replacement; --submit adds Return
   spaceo key cmd+s [--web] [--hold-ms 500] [--action tap|down|up]
+                                         punctuation uses US positions: cmd+, cmd+- cmd+plus
+                                         quote shell characters: 'cmd+[' ';' '`' '\\' "'"
   spaceo screenshot [-o out.png] [--window W] [--full] [--scale 1|2|3|4] [--annotate]
                     [--x X --y Y --width W --height H]
                                          coordinates are window-local points at scale 1
