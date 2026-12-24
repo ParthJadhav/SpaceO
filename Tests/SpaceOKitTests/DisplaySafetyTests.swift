@@ -403,6 +403,50 @@ final class DisplaySafetyTests: XCTestCase {
         XCTAssertTrue(publicationFailure(before: before, after: shifted)?.contains("changed bounds") == true)
     }
 
+    func testAPushInAnySingleDirectionIsEligibleForSettledRollback() {
+        let size = CGSize(width: 1280, height: 800)
+        let panel = userDisplay(bounds: CGRect(x: 0, y: 0, width: 1512, height: 982))
+        func layout(_ origins: [CGPoint]) -> Stage.UserDisplayConfiguration {
+            configuration([panel] + origins.enumerated().map { index, origin in
+                userDisplay(id: UInt32(index + 2), main: false,
+                            bounds: CGRect(origin: origin, size: CGSize(width: 2048, height: 1152)))
+            })
+        }
+        // Where the virtual display landed, the monitor it covered, and the push that follows.
+        let pushes: [(frame: CGPoint, monitor: CGPoint, dx: CGFloat, dy: CGFloat)] = [
+            (CGPoint(x: 1512, y: 0), CGPoint(x: 1512, y: 0), 1280, 0),
+            (CGPoint(x: -1280, y: 0), CGPoint(x: -2048, y: 0), -1280, 0),
+            (CGPoint(x: 0, y: 982), CGPoint(x: 0, y: 982), 0, 800),
+            (CGPoint(x: 0, y: -800), CGPoint(x: 0, y: -1152), 0, -800),
+        ]
+        for push in pushes {
+            let frame = CGRect(origin: push.frame, size: size)
+            func moved(_ dx: CGFloat, _ dy: CGFloat) -> CGPoint {
+                CGPoint(x: push.monitor.x + dx, y: push.monitor.y + dy)
+            }
+            let before = layout([push.monitor])
+            XCTAssertTrue(layout([moved(push.dx, push.dy)]).displacedByInsertion(of: frame, from: before))
+            // A distance that is not the display's own extent, or a diagonal, is not a push.
+            for (dx, dy) in [(push.dx + 1, push.dy), (push.dx, push.dy + 1), (push.dx * 2, push.dy * 2),
+                             (push.dy, push.dx), (1280, 800)] {
+                XCTAssertFalse(layout([moved(dx, dy)]).displacedByInsertion(of: frame, from: before))
+            }
+        }
+        // Two monitors that moved in different directions were not moved by one insertion.
+        let frame = CGRect(origin: CGPoint(x: 1512, y: 0), size: size)
+        let before = layout([CGPoint(x: 1512, y: 0), CGPoint(x: -2048, y: 0)])
+        XCTAssertFalse(layout([CGPoint(x: 2792, y: 0), CGPoint(x: -3328, y: 0)])
+            .displacedByInsertion(of: frame, from: before))
+    }
+
+    func testARestoredLayoutIsRefusedWithoutAskingForARearrangement() throws {
+        let layout = configuration([userDisplay()])
+        let refusal = try XCTUnwrap(Stage.admissionFailure(
+            configuration: layout, rejectedLayout: layout.fingerprint, foreignDisplayIDs: []))
+        XCTAssertFalse(refusal.contains("System Settings"), refusal)
+        XCTAssertFalse(refusal.lowercased().contains("change the arrangement"), refusal)
+    }
+
     func testCheckedInventoryDistinguishesReadableEmptyFromFailure() throws {
         XCTAssertEqual(try Stage.validatedDisplayIDs(result: .success, buffer: [0, 0], count: 0), [])
         XCTAssertEqual(try Stage.validatedDisplayIDs(result: .success, buffer: [1, 0], count: 1), [1])

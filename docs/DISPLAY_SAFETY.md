@@ -65,36 +65,51 @@ graph, how long a caller waits, and what happens when a change cannot be verifie
   registration, a factory profile and WindowServer display mappings for every identity it has
   seen and never removes them; ColorSync re-reads that registry for every display request, so the
   former random serial per attachment slowed every display change on the Mac, a little more each
-  time. A display's identity is now its geometry, a slot and a generation; its serial is derived
-  from them and recorded with every other issued serial in
+  time. A display's identity is now its geometry, the monitor arrangement, a slot and a
+  generation; its serial is derived from them and recorded with every other issued serial in
   `~/Library/Application Support/SpaceO/display-identities.json`, so two identities never share a
   serial. A slot is reused once no online display and no live display object holds it, so repeated
-  creation of one geometry reuses one identity. A geometry has 32 slots and the record at most
-  1,024 identities; creation refuses rather than mint more. An existing record that cannot be read
-  or validated refuses creation instead of reissuing identities it may have retired; move it aside
+  creation of one geometry reuses one identity. The arrangement is a digest of the active
+  monitors' bounds and which one is main, because macOS can return an identity to a place it saved
+  for another arrangement. A single monitor adds nothing, so its existing identities stay in use.
+  A geometry has 32 slots per arrangement and the record at most 1,024 identities; creation
+  refuses rather than mint more. An existing record that cannot be read or validated refuses
+  creation instead of reissuing identities it may have retired; move it aside
   only when no SpaceO display is online. The random serial existed because a reused identity once restored a saved
   configuration that left the display online but inactive, without its own Space. Publication
   still rejects such a display, and that identity's slot advances to a new generation in the same
   record, so it is not offered again; if that cannot be saved, the creation error says so.
   A display whose mode settings are refused is retained and rejected, not released implicitly.
-- When macOS inserts the first SpaceO display into a user's layout (#70), SpaceO never
-  publishes a shifted desktop. A narrow cleanup path requires at least one previously
-  overlapping monitor to have moved right by exactly the virtual display width. Only that
-  translation of active, non-main, unmirrored monitors is eligible. Every other field must
-  match. The original mutation stays pending and the backing stays owned while SpaceO waits
+- macOS chooses where a new display goes and pushes away any monitor already there (#70).
+  `DisplayPlacement` predicts that place before anything is attached. The candidates are the four
+  sides of main, starting from main's origin. Each costs `(dx/4)² + dy²`, less 10% when edges
+  align, and the lowest cost wins even if a monitor is there. In practice a display narrower than
+  main goes left and a wider one goes right. A default request uses the first size, in the
+  requested shape, that moves no monitor: the configured size, then narrower ones down to 1,024
+  points, then the first one wider than main. Explicit presets keep their exact size or are
+  refused. Other SpaceO displays may be pushed, but not onto a monitor. The constructor repeats
+  the check against the current layout before it claims an identity or records a mutation, so
+  this refusal attaches nothing and does not latch. The rules were read from macOS 27.3 and can
+  differ in other versions, so the checks after attachment are unchanged.
+- If macOS moves a monitor anyway, SpaceO never publishes a shifted desktop. A narrow cleanup
+  path covers the first SpaceO display. It requires at least one previously overlapping monitor,
+  and every changed monitor must have moved the same way by exactly the virtual display's width
+  (left or right) or height (up or down). Only that translation of active, non-main, unmirrored
+  monitors is eligible. Every other field must match. The original mutation stays pending and the backing stays owned while SpaceO waits
   up to 15 seconds for fresh settling evidence. It rechecks the shifted layout, virtual
   display, Space and online IDs before one bounded removal attempt (12 seconds, at least
   ten reserved for removal). Only an exact match to the original user configuration and
   online inventory completes rollback. This preserves the identity and creation charge.
   The session still fails. The daemon remembers the last restored layout by digest and
-  refuses that layout before another attachment. Change the arrangement in Displays before
-  retrying. The first attempt can visibly move a monitor. Unverified removal, changed evidence
+  refuses that layout before another attachment. The user is never asked to rearrange
+  monitors. The first attempt can visibly move a monitor. Unverified removal, changed evidence
   or a missed deadline latches the circuit. SpaceO never sets a user display origin.
 - The newest idle display is eligible for retirement after five minutes. All other empty
   displays have a 15-second grace from their own last release. Both rules use monotonic
   time. Occupancy and age are rechecked under the allocation lock. Deadlines mark eligibility,
   and health or removal failures can keep a display attached.
-  Exact width and height must match an exclusive request. Idle displays still consume framebuffer
+  An explicit preset reuses an idle display only when its exact width and height match. A default
+  exclusive request reuses one created for the same configured size. Idle displays still consume framebuffer
   memory and appear in macOS display settings. Explicit `spaceo pool trim --operator` (or MCP
   `spaceo_pool_trim` with `operator: true`) retires only idle displays under the allocation lock;
   full shutdown retires every display when health and cleanup can be verified.

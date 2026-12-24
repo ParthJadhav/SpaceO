@@ -436,7 +436,8 @@ node scripts/mcp-smoke.mjs .build/release/spaceo
 ```
 
 `probes/` holds standalone C/ObjC research experiments. Only `spaces`, `caps`, and
-`vdisplay-classes` are read-only. Mutating probes have no runtime interlock.
+`vdisplay-classes` are read-only. Mutating probes have no runtime interlock, except `probe8`, which
+does nothing without `--run`.
 
 ## Current status
 

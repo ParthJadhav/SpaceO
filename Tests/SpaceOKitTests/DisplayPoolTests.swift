@@ -82,6 +82,62 @@ final class DisplayPoolTests: XCTestCase {
         }, stageRetirer: { pass.retire($0) }, retirementNow: { pass.now() })
     }
 
+    /// A 1512x982 main with one monitor to its right, and optionally one to its left.
+    private func crowdedPool(boxedIn: Bool = false, attached: @escaping (CGSize) -> Void) -> DisplayPool {
+        let main = CGRect(x: 0, y: 0, width: 1_512, height: 982)
+        let right = CGRect(x: 1_512, y: 0, width: 2_048, height: 1_152)
+        let left = CGRect(x: -2_048, y: 0, width: 2_048, height: 1_152)
+        var nextID: CGDirectDisplayID = 97_500
+        return DisplayPool(stageFactory: { name, width, height, _ in
+            defer { nextID += 1 }
+            let size = CGSize(width: Int(width), height: Int(height))
+            attached(size)
+            let backing = Backing(id: nextID, size: size)
+            return Stage(testingBacking: backing, name: name, onlineDisplayIDs: { backing.onlineIDs })
+        }, placement: {
+            DisplayPlacement(main: main, monitors: [main, right] + (boxedIn ? [left] : []))
+        }, stageRetirer: { $0.invalidate(waitingForRemoval: 0) })
+    }
+
+    func testDefaultRequestAttachesReusesAndAccountsForTheSizeThatMovesNoMonitor() throws {
+        let fitting = CGSize(width: 1_504, height: 846)
+        for exclusive in [false, true] {
+            var attached: [CGSize] = []
+            let pool = crowdedPool { attached.append($0) }
+            defer { pool.releaseAll() }
+            let first = try exclusive ? pool.allocateExclusive() : pool.allocate()
+            XCTAssertEqual(attached, [fitting])
+            XCTAssertEqual(first.frame.size, fitting)
+            XCTAssertEqual(pool.usage().pixels, 1_504 * 846)
+            XCTAssertTrue(pool.release(first, retainEmpty: true))
+            let again = try exclusive ? pool.allocateExclusive() : pool.allocate()
+            XCTAssertTrue(again.stage === first.stage, "an idle display chosen for a default request serves the next one")
+            XCTAssertEqual(attached.count, 1)
+        }
+    }
+
+    func testAPresetKeepsItsExactSizeOrIsRefusedBeforeAttaching() throws {
+        var attached: [CGSize] = []
+        let pool = crowdedPool { attached.append($0) }
+        defer { pool.releaseAll() }
+        let chosen = try pool.allocateExclusive()
+        XCTAssertTrue(pool.release(chosen, retainEmpty: true))
+        XCTAssertThrowsError(try pool.allocateExclusive(size: small)) {
+            XCTAssertEqual(($0 as? SpaceOError)?.code, "display_creation_failed")
+            XCTAssertTrue($0.localizedDescription.contains("1920x1080"), $0.localizedDescription)
+        }
+        XCTAssertEqual(attached.count, 1, "the smaller idle display is not passed off as the preset")
+        XCTAssertEqual(pool.usage().creationsInLastMinute, 1, "a refusal before attaching is not a creation")
+    }
+
+    func testABoxedInMainAttachesNothing() {
+        let pool = crowdedPool(boxedIn: true) { _ in XCTFail("this layout has no size that leaves monitors in place") }
+        XCTAssertThrowsError(try pool.allocate())
+        XCTAssertThrowsError(try pool.allocateExclusive())
+        XCTAssertEqual(pool.displayCount, 0)
+        XCTAssertEqual(pool.usage().creationsInLastMinute, 0)
+    }
+
     private let small = CGSize(width: 1_920, height: 1_080)
     private let large = CGSize(width: 2_560, height: 1_440)
 

@@ -13,7 +13,7 @@ CC      := clang
 FRAMEWORKS := -framework Foundation -framework AppKit -framework ApplicationServices -framework CoreGraphics
 CFLAGS  := -fobjc-arc -Wno-deprecated-declarations -Wno-objc-method-access
 
-BINS := probe1 probe2 probe3 probe4 probe5 probe6 probe7 vdisplay
+BINS := probe1 probe2 probe3 probe4 probe5 probe6 probe7 probe8 vdisplay
 
 all: $(BINS)
 
@@ -37,6 +37,9 @@ probe6: probe6.m           # N simultaneous virtual displays
 	$(CC) -o $@ $< -framework Foundation -framework CoreGraphics $(CFLAGS)
 
 probe7: probe7.m           # proves CGConfigureDisplayOrigin pins + poisons virtual displays
+	$(CC) -o $@ $< -framework Foundation -framework CoreGraphics $(CFLAGS)
+
+probe8: probe8.m           # moves SpaceO's own display out of the way; needs --run on a reserved Mac
 	$(CC) -o $@ $< -framework Foundation -framework CoreGraphics $(CFLAGS)
 
 vdisplay: vdisplay.m       # long-lived headless agent display

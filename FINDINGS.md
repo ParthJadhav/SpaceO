@@ -170,6 +170,21 @@ poisons the process.
 So SpaceO does not park. The production package contains no `CGConfigureDisplayOrigin` mutation,
 diagonal-parking API, cursor-fence implementation, or pointer-warp path.
 
+**[read from macOS 27.3, not measured by a probe]** macOS places a new display without asking.
+It starts at `(0, 0)` and is placed right after main, before main's neighbours. The candidates are
+the top, right, bottom and left of main. The cost is `(dx/4)² + dy²`, 10% less when edges align.
+The lowest cost wins, and monitors it overlaps are pushed. A 1920×1080 display beside a 1512×982
+main therefore goes right (`378² < 480²`) and pushes a monitor that is there (#70). A display
+narrower than main goes left. `DisplayPlacement` uses this to choose a size that moves nothing.
+
+**[not run yet]** `probes/probe8.m` tests whether a narrower move avoids both problems above:
+attach at 64×64, move only SpaceO's display with `kCGConfigureForSession` to the bottom-right
+corner of the monitor with the largest right + bottom, grow to 1920×1080, release, repeat. Virtual
+stand-ins take the place of monitors, and a second process checks every step. It needs `--run`, a
+reserved Mac and exactly one online display. Until it passes on hardware, the ban on moving
+displays in production stays. It does not cover a main display with monitors on its left, right
+and top, where even the 64×64 display would push one.
+
 **[historical probe]** Four extra virtual displays once created simultaneously, each with its own
 ID and Space, and tore down cleanly (`probes/probe6.m`). The later ownerless-display incident
 invalidated the inference that this was a viable or safe scaling model.

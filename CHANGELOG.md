@@ -8,6 +8,15 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ### Fixed
 
+- On a Mac with a monitor beside the main display, SpaceO now picks a display size that macOS can
+  place without moving that monitor (#70). For example, a 1512x982 MacBook with a monitor on its
+  right gets a 1504x846 screen on the left. If no size works, SpaceO refuses before attaching
+  anything. `exclusive_1080p` and `exclusive_1440p` keep their exact size or are refused.
+- If macOS still moves a monitor in any one direction, SpaceO removes its display and checks that
+  the original layout is back. Before, it recovered only from a push to the right and latched on
+  the others. SpaceO no longer asks you to rearrange your displays.
+- Each arrangement of several monitors now has its own virtual display identity, so macOS cannot
+  bring back a position it saved for a different arrangement.
 - Replacing text in a web page (`spaceo type --web --replace`, or `spaceo_type` with `web` and
   `replace`) failed before typing anything. It now selects the field's contents and types over them.
 - Key presses in web pages now work for every key SpaceO accepts, including letters, digits,

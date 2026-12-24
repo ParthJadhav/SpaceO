@@ -11,13 +11,14 @@ import Foundation
 /// request took ~85 ms, ColorSync saturated, WindowServer exhausted its dispatch threads and the
 /// watchdog killed the login session.
 ///
-/// An identity is derived from the requested geometry, a slot and a generation, and every serial
-/// ever issued is recorded, so distinct identities never share a serial across restarts and a host
-/// accumulates at most one identity per (geometry, slot, generation). A slot is reused once no
-/// online display and no live object in this process still holds it. The random serial existed
-/// because a reused identity once restored a saved configuration that left the display online but
-/// inactive, without its own Space; publication rejects such a display, and `rotate` then retires
-/// that identity by advancing the slot's persisted generation.
+/// An identity is derived from the requested geometry, the monitor arrangement, a slot and a
+/// generation, and every serial ever issued is recorded, so distinct identities never share a
+/// serial across restarts and a host accumulates at most one identity per (geometry, arrangement,
+/// slot, generation). A slot is reused once no online display and no live object in this process
+/// still holds it. The random serial existed because a reused identity once restored a saved
+/// configuration that left the display online but inactive, without its own Space; publication
+/// rejects such a display, and `rotate` then retires that identity by advancing the slot's
+/// persisted generation.
 ///
 /// The record fails closed: an existing record that cannot be read or validated refuses creation
 /// instead of silently reissuing identities it may have retired.
@@ -41,7 +42,7 @@ final class DisplayIdentityAllocator: @unchecked Sendable {
                     + "confirming no SpaceO display is online (see docs/DISPLAY_SAFETY.md)"
             case .full:
                 return "the display identity record holds its maximum of \(DisplayIdentityAllocator.maximumIdentities) "
-                    + "identities; use fewer display sizes"
+                    + "identities; use fewer display sizes or monitor arrangements"
             case .unsaved(let path):
                 return "a new display identity could not be recorded in \(path)"
             }
@@ -84,8 +85,8 @@ final class DisplayIdentityAllocator: @unchecked Sendable {
             .appendingPathComponent("Library/Application Support/SpaceO/display-identities.json").path
     }
 
-    static func key(width: UInt32, height: UInt32, hiDPI: Bool) -> String {
-        "\(width)x\(height)@\(hiDPI ? 2 : 1)"
+    static func key(width: UInt32, height: UInt32, hiDPI: Bool, arrangement: String? = nil) -> String {
+        "\(width)x\(height)@\(hiDPI ? 2 : 1)" + (arrangement.map { "#\($0)" } ?? "")
     }
 
     /// FNV-1a over a versioned description; never zero, which the descriptor treats as unset.
@@ -103,9 +104,9 @@ final class DisplayIdentityAllocator: @unchecked Sendable {
     /// The lowest slot whose identity is neither online (`onlineSerials`, any process) nor held by a
     /// live display object of this process. Nil only when every slot is busy. A first use records
     /// the identity's serial before returning it.
-    func claim(width: UInt32, height: UInt32, hiDPI: Bool,
+    func claim(width: UInt32, height: UInt32, hiDPI: Bool, arrangement: String? = nil,
                onlineSerials: Set<UInt32>) throws -> Identity? {
-        let key = Self.key(width: width, height: height, hiDPI: hiDPI)
+        let key = Self.key(width: width, height: height, hiDPI: hiDPI, arrangement: arrangement)
         return try lock.withLock {
             var record = try loadedRecord()
             var needsNewIdentity = false

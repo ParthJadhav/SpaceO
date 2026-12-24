@@ -61,20 +61,38 @@ public final class Stage: @unchecked Sendable {
             return Data(SHA256.hash(data: data)).base64EncodedString()
         }
 
-        // #70: accept only the signature of an insertion. Every changed monitor moved
-        // right by the new framebuffer's width, with no other change to any display.
+        /// Names the monitor arrangement for display identities. macOS remembers where it put an
+        /// identity, and a place that was free in one arrangement can be taken in another. Nil for
+        /// a single monitor, whose existing identities stay in use.
+        var arrangement: String? {
+            let monitors = displays.filter(\.active)
+            guard monitors.count > 1 else { return nil }
+            let places = monitors.map { monitor in
+                let bounds = monitor.bounds
+                return "\(bounds.minX),\(bounds.minY),\(bounds.width),\(bounds.height)\(monitor.main ? ",main" : "")"
+            }
+            return SHA256.hash(data: Data(places.sorted().joined(separator: "|").utf8))
+                .prefix(8).map { String(format: "%02x", $0) }.joined()
+        }
+
+        // #70: accept only the signature of an insertion. Every changed monitor moved the same
+        // way, by the new framebuffer's width or height, with no other change to any display.
         func displacedByInsertion(of frame: CGRect, from before: Self) -> Bool {
             guard frame.width.isFinite, frame.width > 0, frame.height.isFinite, frame.height > 0,
                   displays.count == before.displays.count else { return false }
-            var displaced = false
-            for (original, current) in zip(before.displays, displays) where original != current {
-                var shifted = original
-                shifted.bounds.origin.x += frame.width
-                guard original.active, !original.main, original.mirroredTo == 0,
-                      shifted == current else { return false }
-                if original.bounds.intersects(frame) { displaced = true }
+            let pushes = [(frame.width, 0), (-frame.width, 0), (0, frame.height), (0, -frame.height)]
+            return pushes.contains { dx, dy in
+                var displaced = false
+                for (original, current) in zip(before.displays, displays) where original != current {
+                    var shifted = original
+                    shifted.bounds.origin.x += dx
+                    shifted.bounds.origin.y += dy
+                    guard original.active, !original.main, original.mirroredTo == 0,
+                          shifted == current else { return false }
+                    if original.bounds.intersects(frame) { displaced = true }
+                }
+                return displaced
             }
-            return displaced
         }
 
         func changes(from expected: UserDisplayConfiguration) -> [String] {
@@ -364,12 +382,20 @@ public final class Stage: @unchecked Sendable {
                     .filter { id in !Self.ownership.lock.withLock { Self.ownership.displayIDs.contains(id) } }) {
                 throw SpaceOError.stageCreationFailed(failure)
             }
+            // Judge the graph this attachment will meet. Nothing has changed yet, so a refusal
+            // here leaves no pending mutation and does not latch.
+            let placement = DisplayPlacement(configuration: userConfigurationBefore,
+                                             virtual: Self.spaceOFrames(online))
+            if let refusal = placement.refusal(attaching: CGSize(width: Int(width), height: Int(height))) {
+                throw SpaceOError.stageCreationFailed(refusal)
+            }
             // A bounded identity, never a fresh one per attachment (RA-057). Every slot busy means
             // 32 live displays of this geometry; refuse rather than mint an unbounded identity.
             let onlineSerials = Set(online.map { CGDisplaySerialNumber($0) })
             let claimed: DisplayIdentityAllocator.Identity?
             do {
                 claimed = try Self.identities.claim(width: width, height: height, hiDPI: hiDPI,
+                                                    arrangement: userConfigurationBefore.arrangement,
                                                     onlineSerials: onlineSerials)
             } catch {
                 throw SpaceOError.stageCreationFailed(error.localizedDescription)
@@ -749,9 +775,9 @@ public final class Stage: @unchecked Sendable {
             liveLease: liveLease, coordinator: coordinator)
     }
 
-    private static let layoutRefusal = "macOS shifted a user display on attachment. "
-        + "SpaceO removed the virtual display and verified the original layout. "
-        + "Change the arrangement in System Settings > Displays before retrying"
+    private static let layoutRefusal = "macOS moved one of your monitors when SpaceO attached a display. "
+        + "SpaceO removed its display, verified the original layout and will not try this layout again. "
+        + "Leave your monitors where they are"
 
     /// The original creation marker covers this single cleanup attempt too. Another begin
     /// would either fail on that marker or leave an unsafe gap between the two mutations.
@@ -866,6 +892,30 @@ public final class Stage: @unchecked Sendable {
 
     static func isSpaceODisplay(_ id: CGDirectDisplayID) -> Bool {
         CGDisplayVendorNumber(id) == 0x1AF2 && CGDisplayModelNumber(id) == 0x0001
+    }
+
+    private static func spaceOFrames(_ online: [CGDirectDisplayID]) -> [CGRect] {
+        online.filter(isSpaceODisplay).map { CGDisplayBounds($0) }
+    }
+
+    /// The pool's basis for choosing a size. A read that stays busy or slow refuses the request
+    /// without latching; the constructor repeats the check against the graph it will change.
+    static func currentPlacement() throws -> DisplayPlacement {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while true {
+            do {
+                return try lifecycle.perform(timeout: 1, onlyWhenIdle: true, readOnly: true) { _ in
+                    DisplayPlacement(configuration: try checkedUserDisplayConfiguration(),
+                                     virtual: spaceOFrames(try checkedOnlineDisplayIDs()))
+                }
+            } catch is DisplayLifecycleCoordinator.QueryDeferred {
+                guard ContinuousClock.now < deadline else {
+                    throw SpaceOError.stageCreationFailed(
+                        "the monitor arrangement could not be read in time, so SpaceO attached nothing")
+                }
+                usleep(50_000)
+            }
+        }
     }
 
     static func checkedOnlineDisplayIDs() throws -> [CGDirectDisplayID] {

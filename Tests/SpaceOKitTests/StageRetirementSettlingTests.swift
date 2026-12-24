@@ -278,6 +278,54 @@ final class StageRetirementSettlingTests: XCTestCase {
         }
     }
 
+    func testInsertionRollbackRestoresAPushInEveryDirection() throws {
+        typealias Layout = Stage.UserDisplayConfiguration
+        func layout(_ x: CGFloat, _ y: CGFloat) -> Layout {
+            Layout(displays: [Layout.Display(id: 2, active: true, main: false,
+                bounds: CGRect(x: x, y: y, width: 2048, height: 1152), pixelWidth: 2048, pixelHeight: 1152,
+                rotation: 0, mirroredTo: 0, modeWidth: 2048, modeHeight: 1152,
+                modePixelWidth: 2048, modePixelHeight: 1152, refreshRate: 60)])
+        }
+        let original = layout(0, 0)
+        for (dx, dy, restores) in [(1280, 0, true), (-1280, 0, true), (0, 800, true), (0, -800, true),
+                                   (1280, 800, false), (-800, 0, false)] as [(CGFloat, CGFloat, Bool)] {
+            let displaced = layout(dx, dy)
+            let fixture = try LeaseFixture(), clock = Clock(), remembered = Counter()
+            let backing = Backing(), coordinator = DisplayLifecycleCoordinator()
+            let health = DisplayHostHealth(testingOverride: false,
+                sample: { throw DisplayHostHealthSample.Unknown() },
+                now: { Double(clock.now().uptimeNanoseconds) / 1e9 })
+            let services = Dictionary(uniqueKeysWithValues: DisplayHostHealthSampler.services.map {
+                ($0, DisplayHostHealthSample.Service.idle(launches: 0))
+            })
+            for _ in 0..<3 {
+                clock.advance(5)
+                health.accept(.init(uptime: Double(clock.now().uptimeNanoseconds) / 1e9,
+                                    pressure: 1, swapins: 0, swapouts: 0, services: services))
+            }
+            try fixture.lease.begin(creation: true)
+            coordinator.quarantineDeferred(backing, displayID: backing.displayID)
+            func rollback() throws {
+                try Stage.rollbackInsertion(backing, before: original, shifted: displaced,
+                    coordinator: coordinator, lease: fixture.lease, health: health,
+                    online: { backing.valid ? [2, backing.displayID] : [2] },
+                    configuration: { backing.valid ? displaced : original },
+                    stillValid: { true }, remember: { remembered.increment() })
+            }
+            if restores {
+                XCTAssertNoThrow(try rollback(), "\(dx), \(dy)")
+                XCTAssertNil(coordinator.failureReason)
+                XCTAssertEqual(try fixture.pending(), false)
+            } else {
+                XCTAssertThrowsError(try rollback(), "\(dx), \(dy)")
+                XCTAssertNotNil(coordinator.failureReason, "an unexplained move still latches")
+                XCTAssertEqual(try fixture.pending(), true)
+            }
+            XCTAssertEqual(backing.calls, restores ? 1 : 0)
+            XCTAssertEqual(remembered.value, restores ? 1 : 0)
+        }
+    }
+
     func testFailedPublicationRetainsBackingAndPreservesSpecificFailure() {
         let coordinator = DisplayLifecycleCoordinator()
         var backing: Backing? = Backing()

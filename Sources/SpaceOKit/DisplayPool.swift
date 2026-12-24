@@ -31,23 +31,33 @@ public final class DisplayPool: @unchecked Sendable {
     private final class Occupancy {
         let stage: Stage
         let capacity: Int
-        /// Framebuffer area as *requested*, not as the display later reports it. Budget
+        /// Framebuffer area as asked of macOS, not as the display later reports it. Budget
         /// accounting must not depend on a WindowServer round trip that can fail or lag —
         /// the cost was incurred when we asked for the pixels.
         let pixels: Int
         let size: CGSize
+        /// What the caller wanted. `size` differs when only another size left monitors in place.
+        let requested: CGSize
         var taken: [Int: UUID] = [:]
         var idleSince: DispatchTime?
         var retirementRetry: UUID?
-        init(stage: Stage, capacity: Int, size: CGSize) {
+        init(stage: Stage, capacity: Int, size: CGSize, requested: CGSize) {
             self.stage = stage
             self.capacity = capacity
             self.size = size
+            self.requested = requested
             self.pixels = Int(size.width) * Int(size.height)
         }
         var isFull: Bool { taken.count >= capacity }
         var isEmpty: Bool { taken.isEmpty }
         var free: Int? { (0..<capacity).first { taken[$0] == nil } }
+
+        /// An explicit size must match the framebuffer exactly. A default request (nil) accepts
+        /// whatever size was chosen for an earlier default request.
+        func isIdle(for explicit: CGSize?, default displaySize: CGSize) -> Bool {
+            isEmpty && capacity == 1 && stage.isValid
+                && (explicit.map { $0 == size } ?? (requested == displaySize))
+        }
 
         func reserve(_ index: Int) -> Slot {
             let slot = Slot(stage: stage, index: index, capacity: capacity)
@@ -68,6 +78,8 @@ public final class DisplayPool: @unchecked Sendable {
     /// Creation timestamps inside the rate window, oldest first.
     private var recentCreations: [Date] = []
     private let stageFactory: StageFactory
+    /// Nil with an injected factory, whose displays macOS never places.
+    private let placement: (() throws -> DisplayPlacement)?
     private let stageRetirer: @Sendable (Stage, TimeInterval) -> Bool
     private let retirementNow: @Sendable () -> DispatchTime
     private let lock = NSLock()
@@ -93,6 +105,7 @@ public final class DisplayPool: @unchecked Sendable {
         self.stageFactory = stageFactory ?? { name, width, height, hiDPI in
             try Stage(name: name, width: width, height: height, hiDPI: hiDPI)
         }
+        self.placement = stageFactory == nil ? Stage.currentPlacement : nil
         self.stageRetirer = { $0.invalidate(waitingForRemoval: $1) }
         self.retirementNow = { DispatchTime.now() }
     }
@@ -102,6 +115,7 @@ public final class DisplayPool: @unchecked Sendable {
          hiDPI: Bool = true,
          budget: ResourceBudget = .fromEnvironment(),
          stageFactory: StageFactory? = nil,
+         placement: (() throws -> DisplayPlacement)? = nil,
          stageRetirer: @escaping @Sendable (Stage) -> Bool,
          retirementNow: @escaping @Sendable () -> DispatchTime = { DispatchTime.now() }) {
         self.configuredCapacity = max(1, sessionsPerDisplay)
@@ -111,6 +125,7 @@ public final class DisplayPool: @unchecked Sendable {
         self.stageFactory = stageFactory ?? { name, width, height, hiDPI in
             try Stage(name: name, width: width, height: height, hiDPI: hiDPI)
         }
+        self.placement = placement ?? (stageFactory == nil ? Stage.currentPlacement : nil)
         self.stageRetirer = { stage, _ in stageRetirer(stage) }
         self.retirementNow = retirementNow
     }
@@ -132,15 +147,14 @@ public final class DisplayPool: @unchecked Sendable {
     /// Advisory only. Let the manager yield while a *new* display would need to settle.
     /// No reservation is made here, so every wake must reconsider reuse and pool limits.
     func checkAdditionalAttachment(preset: String) throws {
-        let size = try Self.presetSize(preset).flatMap { $0 } ?? displaySize
+        let size = try Self.presetSize(preset).flatMap { $0 }
         let witness = lock.withLock { () -> Stage? in
             guard let existing = displays.first(where: { $0.stage.isValid }),
                   displays.count < budget.maximumDisplays,
                   usageLocked().sessions < budget.maximumSessions else { return nil }
             let reusable = displays.contains { display in
                 if preset == "shared" { return !display.isFull && display.stage.isValid }
-                return display.isEmpty && display.capacity == 1
-                    && display.size == size && display.stage.isValid
+                return display.isIdle(for: size, default: displaySize)
             }
             return reusable ? nil : existing.stage
         }
@@ -165,18 +179,12 @@ public final class DisplayPool: @unchecked Sendable {
 
         pruneCreationWindowLocked()
         try budget.admitSession(usage: usageLocked())
-        let dimensions = try budget.validateDisplaySize(displaySize, capacity: configuredCapacity)
+        _ = try budget.validateDisplaySize(displaySize, capacity: configuredCapacity)
         try budget.admitDisplay(size: displaySize,
                                 capacity: configuredCapacity,
                                 usage: usageLocked(),
                                 rateWindowClearsIn: rateWindowClearsInLocked())
-
-        nextDisplayNumber = nextDisplayNumber == Int.max ? 1 : nextDisplayNumber + 1
-        recentCreations.append(Date())
-        let stage = try stageFactory("SpaceO display \(nextDisplayNumber)",
-                                     dimensions.width, dimensions.height, hiDPI)
-        return try publish(stage, capacity: configuredCapacity,
-                           size: CGSize(width: Int(dimensions.width), height: Int(dimensions.height)))
+        return try attach(displaySize, exact: false, capacity: configuredCapacity)
     }
 
     /// Reserve a whole new display for one session, optionally at a caller-chosen size.
@@ -192,31 +200,51 @@ public final class DisplayPool: @unchecked Sendable {
         let size = requested ?? displaySize
         pruneCreationWindowLocked()
         try budget.admitSession(usage: usageLocked())
-        let dimensions = try budget.validateDisplaySize(size, capacity: 1)
+        _ = try budget.validateDisplaySize(size, capacity: 1)
         // An empty single-session display of the same size, kept warm after its last session
         // ended, is exactly what was asked for. Building another one instead let a create/destroy
         // loop exhaust the display budget with idle framebuffers before the grace retired them.
-        let validatedSize = CGSize(width: Int(dimensions.width), height: Int(dimensions.height))
-        if let idle = displays.first(where: {
-            $0.isEmpty && $0.capacity == 1 && $0.size == validatedSize && $0.stage.isValid
-        }) {
+        if let idle = displays.first(where: { $0.isIdle(for: requested, default: displaySize) }) {
             try idle.stage.requireAllocationReady()
             return idle.reserve(0)
         }
         try budget.admitDisplay(size: size, capacity: 1, usage: usageLocked(),
                                 rateWindowClearsIn: rateWindowClearsInLocked())
+        return try attach(size, exact: requested != nil, capacity: 1)
+    }
+
+    /// Called under the allocation lock, after the budget admitted `requested`. A refusal here
+    /// attaches nothing and is not counted as a creation.
+    private func attach(_ requested: CGSize, exact: Bool, capacity: Int) throws -> Slot {
+        let size = try attachableSize(requested, exact: exact, capacity: capacity)
+        let dimensions = try budget.validateDisplaySize(size, capacity: capacity)
         nextDisplayNumber = nextDisplayNumber == Int.max ? 1 : nextDisplayNumber + 1
         recentCreations.append(Date())
         let stage = try stageFactory("SpaceO display \(nextDisplayNumber)",
                                      dimensions.width, dimensions.height, hiDPI)
-        return try publish(stage, capacity: 1, size: validatedSize)
+        return try publish(stage, capacity: capacity, size: size, requested: requested)
+    }
+
+    /// A size macOS can place without moving a user's monitor. A preset keeps its exact size or
+    /// is refused, never resized behind the caller's back.
+    private func attachableSize(_ requested: CGSize, exact: Bool, capacity: Int) throws -> CGSize {
+        guard let placement = try placement?() else { return requested }
+        if exact {
+            guard let refusal = placement.refusal(attaching: requested) else { return requested }
+            throw SpaceOError.stageCreationFailed(refusal + "; the shared and exclusive presets can use another size")
+        }
+        let usage = usageLocked()
+        guard let size = placement.size(near: requested, admits: {
+            (try? budget.admitDisplay(size: $0, capacity: capacity, usage: usage)) != nil
+        }) else { throw SpaceOError.stageCreationFailed(placement.noSizeRefusal) }
+        return size
     }
 
     /// Called under the allocation lock. A quiet interval can end after Stage has
     /// verified attachment and before a slot is handed out. Keep that screen in the
     /// pool for normal cleanup instead of losing its retry owner to deinit.
-    private func publish(_ stage: Stage, capacity: Int, size: CGSize) throws -> Slot {
-        let occupancy = Occupancy(stage: stage, capacity: capacity, size: size)
+    private func publish(_ stage: Stage, capacity: Int, size: CGSize, requested: CGSize) throws -> Slot {
+        let occupancy = Occupancy(stage: stage, capacity: capacity, size: size, requested: requested)
         do {
             try stage.requireAllocationReady()
         } catch let pause as DisplayHostHealth.ReconfigurationSettlingRefusal {
