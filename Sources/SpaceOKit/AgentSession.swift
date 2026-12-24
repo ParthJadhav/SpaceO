@@ -37,6 +37,9 @@ struct SessionWindowDriver: Sendable {
     /// The window the application reports as focused, and whether it is modal. Nil is
     /// "unknown", which falls back to the largest window rather than guessing.
     let focusedWindow: @Sendable (pid_t) -> FocusedWindowObservation?
+    /// Posts a native drag between two window-local points. Injectable so a test can see the
+    /// points a request resolved to without synthesising input.
+    let drag: @Sendable (WindowRef, CGPoint, CGPoint, MouseButton, CGEventFlags, Double?) throws -> Void
 
     /// Defaulted so a fake that does not care about ownership keeps compiling; `.live` and every
     /// ownership-sensitive test supply a real answer. `nil` reads as "unknown", and unknown is
@@ -49,7 +52,10 @@ struct SessionWindowDriver: Sendable {
         liveOwnerPID: @escaping @Sendable (CGWindowID) -> pid_t? = { _ in nil },
         checkedWindows: (@Sendable (pid_t, AXTraversalBudget, Bool) throws -> [WindowRef])? = nil,
         movement: (@Sendable (ProcessIdentity, AXTraversalBudget) throws -> SessionWindowMovement)? = nil,
-        focusedWindow: @escaping @Sendable (pid_t) -> FocusedWindowObservation? = { _ in nil }
+        focusedWindow: @escaping @Sendable (pid_t) -> FocusedWindowObservation? = { _ in nil },
+        drag: @escaping @Sendable (WindowRef, CGPoint, CGPoint, MouseButton, CGEventFlags, Double?) throws -> Void = {
+            try InputRouter.drag($0, from: $1, to: $2, button: $3, modifiers: $4, duration: $5)
+        }
     ) {
         // Existing fake drivers remain usable; live discovery supplies checked paging below.
         let checked: @Sendable (pid_t, AXTraversalBudget, Bool) throws -> [WindowRef] = checkedWindows ?? { pid, budget, _ in
@@ -66,6 +72,7 @@ struct SessionWindowDriver: Sendable {
         self.liveBounds = liveBounds
         self.liveOwnerPID = liveOwnerPID
         self.focusedWindow = focusedWindow
+        self.drag = drag
     }
 
     static let live = SessionWindowDriver(
@@ -242,7 +249,7 @@ public final class AgentSession: @unchecked Sendable {
     /// Serializes the initial destroy with later cleanup retries.
     private let teardownLock = NSLock()
     private let teardownDriver: SessionAppTeardownDriver
-    private let windowDriver: SessionWindowDriver
+    let windowDriver: SessionWindowDriver
     private let capturesInputRouteDuringTeardown: Bool
     private let controllerLock = NSLock()
     private var controllerRuntime: ControllerRuntime?

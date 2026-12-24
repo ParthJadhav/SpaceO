@@ -13,6 +13,10 @@ All notable user-visible changes are recorded here. SpaceO follows
 - Key presses in web pages now work for every key SpaceO accepts, including letters, digits,
   space, Page Up/Down, Home, End, forward delete and F1–F12. Clipboard shortcuts are still refused,
   including Shift-Forward Delete, which Chromium treats as Cut.
+- Dragging from coordinates to an element (`spaceo drag --x 10 --y 20 --to-element 9`, or
+  `spaceo_drag` with `x`, `y` and `to_element`) always failed asking for a destination. It now
+  ends at the element, in native windows and web pages. Combining `web` page coordinates with a
+  native element is refused, because the two use different coordinate spaces.
 
 ## [1.1.2] - 2026-12-22
 

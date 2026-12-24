@@ -2699,8 +2699,11 @@ public actor SessionManager {
             if resolved.receipt.source == "element" {
                 request.x = Double(resolved.point.x)
                 request.y = Double(resolved.point.y)
-                request.toX = resolved.destination.map { Double($0.x) }
-                request.toY = resolved.destination.map { Double($0.y) }
+            }
+            // The end can be an element even when the start was coordinates.
+            if let destination = resolved.destination {
+                request.toX = Double(destination.x)
+                request.toY = Double(destination.y)
             }
             let before = IsolationSnapshot.capture()
             let at = resolved.point
@@ -2831,8 +2834,8 @@ public actor SessionManager {
                     guard let toX = request.toX, let toY = request.toY else {
                         throw SpaceOError.badRequest("drag needs destination coordinates (to_x and to_y), or a destination element")
                     }
-                    try InputRouter.drag(window, from: at, to: CGPoint(x: toX, y: toY),
-                                         button: button, modifiers: modifiers, duration: request.duration)
+                    try session.windowDriver.drag(window, at, CGPoint(x: toX, y: toY),
+                                                  button, modifiers, request.duration)
                 }
             }
 
