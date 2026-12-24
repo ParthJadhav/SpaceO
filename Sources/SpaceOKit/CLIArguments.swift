@@ -237,3 +237,33 @@ public struct CLIArguments: Sendable {
     }
     public var hasJSON: Bool { bool("json") }
 }
+
+/// Path arguments, made absolute before they are sent. The daemon has a working directory of its
+/// own (whoever started it chose it), so a relative path would resolve against the wrong folder.
+public enum CLIPaths {
+    /// A file path. Absolute paths, empty strings, and `scheme://` URLs are returned unchanged;
+    /// `..` and symlinks are left for the file system to resolve.
+    public static func file(_ path: String, in directory: String) -> String {
+        guard !path.isEmpty, !isURL(path) else { return path }
+        let expanded = path.hasPrefix("~") ? (path as NSString).expandingTildeInPath : path
+        guard !expanded.hasPrefix("/") else { return expanded }
+        return (directory as NSString).appendingPathComponent(expanded)
+    }
+
+    /// An application argument: a name, a bundle identifier, or a path. The daemon accepts only
+    /// `.app` paths, so nothing else is one. A bare `Foo.app` may also name an installed app; it
+    /// is a path only when it exists in `directory`.
+    public static func app(_ app: String, in directory: String) -> String {
+        // The daemon trims the argument, so a padded absolute path is still absolute.
+        let trimmed = app.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (trimmed as NSString).pathExtension == "app", !trimmed.hasPrefix("/") else { return app }
+        let path = file(trimmed, in: directory)
+        guard trimmed.hasPrefix("~") || trimmed.contains("/")
+                || FileManager.default.fileExists(atPath: path) else { return app }
+        return path
+    }
+
+    private static func isURL(_ value: String) -> Bool {
+        value.range(of: "^[A-Za-z][A-Za-z0-9+.-]*://", options: .regularExpression) != nil
+    }
+}
