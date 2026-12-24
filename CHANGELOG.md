@@ -17,6 +17,11 @@ All notable user-visible changes are recorded here. SpaceO follows
   `spaceo_drag` with `x`, `y` and `to_element`) always failed asking for a destination. It now
   ends at the element, in native windows and web pages. Combining `web` page coordinates with a
   native element is refused, because the two use different coordinate spaces.
+- Relative and `~` paths given to `spaceo screenshot -o`, `spaceo run` and
+  `spaceo session create --app` now resolve against the folder you run the command from. They
+  used to resolve against the daemon's folder, so a screenshot could land elsewhere or fail and
+  `spaceo run TextEdit notes.txt` could look for the file in the wrong place. App names, bundle
+  identifiers and URLs are unchanged.
 
 ## [1.1.2] - 2026-12-22
 

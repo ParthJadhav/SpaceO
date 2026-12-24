@@ -583,6 +583,8 @@ func validateFlags(_ command: String) {
 }
 
 let socketPath = Wire.socketPath(stringArgument("socket"))
+/// Relative path arguments belong to the caller's directory, not the daemon's.
+let callerDirectory = FileManager.default.currentDirectoryPath
 // The daemon log attributes each request to the surface that sent it.
 Transport.setClientLabel(command == "mcp" ? "mcp" : "cli")
 
@@ -1248,7 +1250,7 @@ case "session":
             request.controllerTTLSeconds = ttl
             request.orphanGraceSeconds = orphanGrace
             request.controllerLeaseID = requestedLease
-            request.app = stringArgument("app")
+            request.app = stringArgument("app").map { CLIPaths.app($0, in: callerDirectory) }
             request.preset = stringArgument("preset")
             request.title = stringArgument("title")
             request.record = stringArgument("record")
@@ -1360,8 +1362,8 @@ case "run":
         request.cmd = "run"
         request.session = stringArgument("session")
         request.controllerLeaseID = leaseArgument()
-        request.app = app
-        request.files = Array(args.positional.dropFirst())
+        request.app = CLIPaths.app(app, in: callerDirectory)
+        request.files = args.positional.dropFirst().map { CLIPaths.file($0, in: callerDirectory) }
         request.newInstance = args.bool("new-instance") ? true : nil
         request.muteAudio = args.bool("mute-audio") ? true : nil
     }
@@ -1715,7 +1717,7 @@ case "screenshot":
             request.session = stringArgument("session")
             request.controllerLeaseID = leaseArgument()
             request.window = windowArgument()
-        request.output = stringArgument("output", "o")
+        request.output = stringArgument("output", "o").map { CLIPaths.file($0, in: callerDirectory) }
         request.full = args.bool("full")
         request.scale = intArgument("scale")
         request.x = doubleArgument("x")

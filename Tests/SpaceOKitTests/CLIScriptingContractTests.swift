@@ -41,10 +41,12 @@ final class CLIScriptingContractTests: XCTestCase {
         return url
     }
 
-    private func run(_ arguments: [String], environment: [String: String] = [:]) throws -> Result {
+    private func run(_ arguments: [String], environment: [String: String] = [:],
+                     directory: URL? = nil) throws -> Result {
         let process = Process()
         process.executableURL = try executable()
         process.arguments = arguments
+        if let directory { process.currentDirectoryURL = directory }
         var env = ProcessInfo.processInfo.environment
         env.removeValue(forKey: "SPACEO_SESSION")
         env.removeValue(forKey: "SPACEO_LEASE")
@@ -306,6 +308,93 @@ final class CLIScriptingContractTests: XCTestCase {
 
         let conflict = try run(["session", "create", "--export", "--json", "--socket", missingSocket()])
         XCTAssertEqual(conflict.status, 2)
+    }
+
+    // MARK: - Paths
+
+    /// A folder to run the CLI from, and its physical path: the child sees `/private/var/…`
+    /// where Foundation's temporary directory says `/var/…`.
+    private func callerDirectory() throws -> (url: URL, path: String) {
+        let url = fixtureHome.appendingPathComponent("work", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let resolved = try XCTUnwrap(realpath(url.path, nil))
+        defer { free(resolved) }
+        return (url, String(cString: resolved))
+    }
+
+    /// The daemon runs in a directory of its own, so a relative path must be absolute before it
+    /// is sent or the image lands in the daemon's folder.
+    func testScreenshotOutputIsAbsoluteInTheCallersDirectory() throws {
+        let caller = try callerDirectory()
+        let cases: [(arguments: [String], expected: String?)] = [
+            (["-o", "shot.png"], caller.path + "/shot.png"),
+            (["--output", "shots/one.png"], caller.path + "/shots/one.png"),
+            (["--output", "../shot.png"], caller.path + "/../shot.png"),
+            (["--output=~/shot.png"], fixtureHome.path + "/shot.png"),
+            (["-o", "/tmp/shot.png"], "/tmp/shot.png"),
+            (["--output="], ""),
+            ([], nil),
+        ]
+        try withDaemon({ _ in .success() }) { socket, recorder in
+            for (arguments, expected) in cases {
+                let result = try run(["screenshot"] + arguments + ["--socket", socket], directory: caller.url)
+                XCTAssertEqual(result.status, 0, "\(arguments): \(result.stderr)")
+                XCTAssertEqual(recorder.all.last?.cmd, "screenshot")
+                XCTAssertEqual(recorder.all.last?.output, expected, "\(arguments)")
+            }
+        }
+    }
+
+    func testRunFilesAreAbsoluteInTheCallersDirectory() throws {
+        let caller = try callerDirectory()
+        try withDaemon({ _ in .success() }) { socket, recorder in
+            let result = try run(["run", "TextEdit", "notes.txt", "../draft.txt", "~/home.txt", "/tmp/absolute.txt",
+                                  "https://example.com/page", "--socket", socket], directory: caller.url)
+            XCTAssertEqual(result.status, 0, result.stderr)
+            let request = try XCTUnwrap(recorder.all.last)
+            XCTAssertEqual(request.cmd, "run")
+            XCTAssertEqual(request.app, "TextEdit")
+            XCTAssertEqual(request.files, [
+                caller.path + "/notes.txt", caller.path + "/../draft.txt", fixtureHome.path + "/home.txt",
+                "/tmp/absolute.txt", "https://example.com/page",
+            ])
+        }
+    }
+
+    /// `run` and `session create --app` take a name, a bundle identifier, or a path; only a path
+    /// may be rewritten.
+    func testOnlyAppPathsAreMadeAbsolute() throws {
+        let caller = try callerDirectory()
+        for name in ["Here.app", "TextEdit"] {
+            try FileManager.default.createDirectory(at: caller.url.appendingPathComponent(name),
+                                                    withIntermediateDirectories: true)
+        }
+        let cases: [(app: String, expected: String)] = [
+            ("build/Missing.app", caller.path + "/build/Missing.app"),
+            ("../Other.app", caller.path + "/../Other.app"),
+            ("Here.app", caller.path + "/Here.app"),
+            ("Here.app/", caller.path + "/Here.app"),
+            ("~/Applications/Mine.app", fixtureHome.path + "/Applications/Mine.app"),
+            ("/Applications/Example.app", "/Applications/Example.app"),
+            (" /Applications/Example.app", " /Applications/Example.app"),
+            ("Missing.app", "Missing.app"),
+            ("TextEdit", "TextEdit"),
+            ("Google Chrome", "Google Chrome"),
+            ("com.apple.TextEdit", "com.apple.TextEdit"),
+            ("com.example.app", "com.example.app"),
+            ("https://example.app", "https://example.app"),
+        ]
+        try withDaemon({ _ in .success() }) { socket, recorder in
+            for (app, expected) in cases {
+                for (command, cmd) in [(["run", app], "run"),
+                                       (["session", "create", "--app", app], "session.create")] {
+                    let result = try run(command + ["--socket", socket], directory: caller.url)
+                    XCTAssertEqual(result.status, 0, "\(command): \(result.stderr)")
+                    XCTAssertEqual(recorder.all.last?.cmd, cmd)
+                    XCTAssertEqual(recorder.all.last?.app, expected, "\(command)")
+                }
+            }
+        }
     }
 
     // MARK: - Help
