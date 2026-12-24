@@ -15,7 +15,8 @@ All notable user-visible changes are recorded here. SpaceO follows
 - `spaceo key` and `spaceo_press_key` accept the punctuation keys ``, . / ; ' [ ] \ - = ` ``, in
   native apps and web pages, so `cmd+,`, `cmd+-` and `/` work. Use `plus` for `+`, as in
   `cmd+plus`. Keys follow the US layout; another keyboard layout may hit a different key in
-  native apps.
+  native apps. A native Command shortcut that is copy, cut or paste in the active keyboard layout,
+  such as `cmd+.` on Dvorak, is refused so it can't reach your clipboard.
 
 ### Fixed
 

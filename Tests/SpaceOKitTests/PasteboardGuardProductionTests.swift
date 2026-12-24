@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import XCTest
 @testable import SpaceOKit
 
@@ -44,6 +45,68 @@ final class PasteboardGuardProductionTests: XCTestCase {
         var deliveries = 0
         try InputRouter.deliverKey(KeyCombo.parse("shift+c")) { deliveries += 1 }
         XCTAssertEqual(deliveries, 1)
+    }
+
+    /// A native app reads the key code through the active layout: `.` is V on Dvorak, `,` is V on
+    /// Dvorak-Right and `\\` is X on Turkish, so the US key position alone proves nothing.
+    func testNativeKeysTheActiveLayoutTurnsIntoClipboardShortcutsAreRefused() throws {
+        let cases = [("cmd+.", "v"), ("cmd+shift+.", "V"), ("cmd+option+.", "v"),
+                     ("cmd+,", "v"), ("cmd+\\", "x"), ("cmd+-", "x"), ("cmd+=", "x"), ("cmd+i", "c")]
+        for (shortcut, typed) in cases {
+            XCTAssertThrowsError(try InputRouter.deliverKey(
+                KeyCombo.parse(shortcut), typedCharacter: { _ in typed },
+                delivery: { XCTFail("\(shortcut) must never reach delivery") }), shortcut) {
+                assertLayoutRefusal($0, contains: "Command-\(typed.uppercased())")
+            }
+        }
+    }
+
+    func testNativeCommandShortcutsFailClosedWhenTheLayoutCannotBeRead() throws {
+        XCTAssertThrowsError(try InputRouter.deliverKey(
+            KeyCombo.parse("cmd+."), typedCharacter: { _ in nil },
+            delivery: { XCTFail("an unverified shortcut must never reach delivery") })) {
+            assertLayoutRefusal($0, contains: "could not read")
+        }
+    }
+
+    func testNativeKeysThatAreNotClipboardShortcutsStillReachDelivery() throws {
+        var delivered: [String] = []
+        for (shortcut, typed) in [("cmd+.", "."), ("cmd+,", "w"), ("cmd+shift+=", "+")] {
+            try InputRouter.deliverKey(KeyCombo.parse(shortcut), typedCharacter: { _ in typed },
+                                       delivery: { delivered.append(shortcut) })
+        }
+        // Without Command the key only types, and releasing a held key never pastes: neither may
+        // depend on the layout, or a key could stay stuck after the person switches layouts.
+        try InputRouter.deliverKey(KeyCombo.parse("."), typedCharacter: { _ in "v" },
+                                   delivery: { delivered.append(".") })
+        try InputRouter.deliverKey(KeyCombo.parse("cmd+."), down: false, typedCharacter: { _ in "v" },
+                                   delivery: { delivered.append("release") })
+        XCTAssertEqual(delivered, ["cmd+.", "cmd+,", "cmd+shift+=", ".", "release"])
+    }
+
+    /// Reads layouts shipped with macOS; it never changes the selected one.
+    func testKeyboardLayoutReportsWhatCommandShortcutsTypeInRealLayouts() throws {
+        let cases = [("US", "cmd+.", "."), ("US", "cmd+,", ","), ("Dvorak", "cmd+.", "v"),
+                     ("Dvorak", "cmd+shift+.", "v"), ("Dvorak", "cmd+option+.", "v"),
+                     ("Dvorak", "cmd+,", "w"), ("Dvorak-Right", "cmd+,", "v"),
+                     ("DVORAK-QWERTYCMD", "cmd+.", ".")]
+        for (layout, shortcut, typed) in cases {
+            let filter = [kTISPropertyInputSourceID as String: "com.apple.keylayout.\(layout)"]
+            let sources = TISCreateInputSourceList(filter as CFDictionary, true)?
+                .takeRetainedValue() as? [TISInputSource]
+            let source = try XCTUnwrap(sources?.first, layout)
+            let character = KeyboardLayout.character(for: try KeyCombo.parse(shortcut), in: source)
+            XCTAssertEqual(character?.lowercased(), typed, "\(layout) \(shortcut)")
+        }
+    }
+
+    private func assertLayoutRefusal(_ error: Error, contains text: String,
+                                     file: StaticString = #filePath, line: UInt = #line) {
+        guard case .unsupportedTarget(let message) = error as? SpaceOError else {
+            return XCTFail("expected clipboard refusal, got \(error)", file: file, line: line)
+        }
+        XCTAssertTrue(message.contains("keyboard layout"), message, file: file, line: line)
+        XCTAssertTrue(message.contains(text), message, file: file, line: line)
     }
 
     func testOrdinaryAndShiftedWebKeysStillDispatchWithCorrectDOMKey() async throws {

@@ -104,6 +104,24 @@ public struct KeyCombo: Sendable, Equatable {
         }
     }
 
+    /// A native app reads the key code through the active keyboard layout, so a key that is
+    /// harmless on a US keyboard can still be Command-C/X/V there: `.` is V on Dvorak. An
+    /// unreadable layout proves nothing, so it is refused too.
+    func requireClipboardSafeLayout(typedCharacter: (KeyCombo) -> String?) throws {
+        guard flags.contains(.maskCommand) else { return }
+        guard let typed = typedCharacter(self)?.uppercased() else {
+            throw SpaceOError.unsupportedTarget(
+                "could not read the active keyboard layout, so this Command shortcut might copy, "
+                + "cut, or paste through the shared user pasteboard; input was not sent")
+        }
+        guard !["C", "X", "V"].contains(typed) else {
+            throw SpaceOError.unsupportedTarget(
+                "this key is Command-\(typed) in the active keyboard layout, which would use the "
+                + "shared user pasteboard; input was not sent. For the session's private clipboard, "
+                + "use cmd+c, cmd+x, or cmd+v")
+        }
+    }
+
     public static func parse(_ input: String) throws -> KeyCombo {
         guard !input.isEmpty, input.count <= 64, input.utf8.count <= 256 else {
             throw SpaceOError.badRequest(
@@ -702,12 +720,17 @@ public enum InputRouter {
     /// route supplies `postKey`; tests observe whether delivery was attempted.
     static func deliverKey(
         _ combo: KeyCombo,
+        down: Bool = true,
+        typedCharacter: (KeyCombo) -> String? = KeyboardLayout.activeCharacter,
         delivery: () throws -> Void
     ) throws {
         // Deliberately inspect no pasteboard state. There is no safe shared-pasteboard
         // transaction to start, so fail before synthesising either key event. This applies to
         // paste as well as copy/cut: reading the user's clipboard into an agent app is a leak.
         try combo.requireClipboardSafeRoute()
+        // Only a key-down can trigger a shortcut. A release must always get through, or a held
+        // key would stay stuck after the person switches layouts.
+        if down { try combo.requireClipboardSafeLayout(typedCharacter: typedCharacter) }
         try delivery()
     }
 
@@ -715,12 +738,13 @@ public enum InputRouter {
     /// through the same clipboard guard as `key`, so a held Command-V is refused exactly like
     /// a tapped one.
     public static func keyEvent(_ combo: KeyCombo, down: Bool, to pid: pid_t) throws {
-        try combo.requireClipboardSafeRoute()
-        let source = CGEventSource(stateID: .hidSystemState)
-        guard let event = CGEvent(keyboardEventSource: source, virtualKey: combo.keyCode, keyDown: down)
-        else { throw SpaceOError.badRequest("could not synthesise key event") }
-        event.flags = combo.flags
-        try postEventToPID(event, pid: pid)
+        try deliverKey(combo, down: down) {
+            let source = CGEventSource(stateID: .hidSystemState)
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: combo.keyCode, keyDown: down)
+            else { throw SpaceOError.badRequest("could not synthesise key event") }
+            event.flags = combo.flags
+            try postEventToPID(event, pid: pid)
+        }
     }
 
     private static func postKey(_ combo: KeyCombo, to pid: pid_t) throws {

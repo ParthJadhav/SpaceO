@@ -342,7 +342,9 @@ is available for reading small text and is always reported.
   **not** a production copy/cut guard: `NSPasteboard` has no compare-and-swap, so no
   snapshot/restore bracket can prove it is not overwriting a newer user copy between its final
   check and its write. Production key delivery never synthesises Command-C, Command-X or
-  Command-V against the shared pasteboard (`KeyCombo.requireClipboardSafeRoute`). The DevTools
+  Command-V against the shared pasteboard (`KeyCombo.requireClipboardSafeRoute`). Native delivery
+  also refuses a Command key that the active keyboard layout turns into C, X or V, or whose
+  layout cannot be read (`KeyCombo.requireClipboardSafeLayout`). The DevTools
   route also refuses Shift-Forward Delete, which Chromium binds to Cut.
 - `SessionClipboard` / `ClipboardRoute` — the per-session clipboard broker (SPAO-143). Each
   `AgentSession` owns a 1 MiB text buffer that `clipboard.set`/`clipboard.get` read and write.
