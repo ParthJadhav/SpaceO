@@ -197,6 +197,9 @@ extension SessionManager {
                 guard !end.viewport || request.web == true else {
                     throw SpaceOError.badRequest("to_element is a web reference; pass web=true so x/y are viewport coordinates too")
                 }
+                guard end.viewport || request.web != true else {
+                    throw SpaceOError.badRequest("to_element is a native element; omit web so x/y are window coordinates too, or use a web reference (wN)")
+                }
                 destination = end.point
             } else if let toX = request.toX, let toY = request.toY {
                 destination = CGPoint(x: toX, y: toY)
@@ -237,7 +240,9 @@ extension SessionManager {
         guard let node = session.lastSnapshot?.node(at: index), let frame = node.frame else {
             throw SpaceOError.badRequest("element [\(index)] has no on-screen frame; click it by index or use coordinates")
         }
-        let bounds = try WindowPlacement.liveBounds(of: window.windowID)
+        guard let bounds = session.windowDriver.liveBounds(window.windowID) else {
+            throw SpaceOError.windowNotFound("no bounds for window \(window.windowID)")
+        }
         return (CGPoint(x: frame.midX - bounds.minX, y: frame.midY - bounds.minY), false)
     }
 
