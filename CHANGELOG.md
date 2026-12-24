@@ -30,6 +30,10 @@ All notable user-visible changes are recorded here. SpaceO follows
   `spaceo run TextEdit notes.txt` could look for the file in the wrong place. App names, bundle
   identifiers and URLs are unchanged.
 - Retry and reclaim times for abandoned sessions now use each session's own grace period.
+- Opening a URL in a new tab (`spaceo open-url <URL> --new-tab`, or `spaceo_open_url` with
+  `new_tab`) now waits for the page to load, up to `timeout`, and reports its final title and
+  URL. It used to report `load: complete` as soon as the tab existed. A page that is still
+  loading is now reported as `load: timeout`.
 
 ## [1.1.2] - 2026-12-22
 
