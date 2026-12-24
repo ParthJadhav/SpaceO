@@ -84,8 +84,9 @@ graph, how long a caller waits, and what happens when a change cannot be verifie
   `DisplayPlacement` predicts that place before anything is attached. The candidates are the four
   sides of main, starting from main's origin. Each costs `(dx/4)² + dy²`, less 10% when edges
   align, and the lowest cost wins even if a monitor is there. In practice a display narrower than
-  main goes left and a wider one goes right. A default request uses the first size, in the
-  requested shape, that moves no monitor: the configured size, then narrower ones down to 1,024
+  main goes left and any other goes right. At main's exact width both sides cost the same, and
+  the one measurement of that tie went right (FINDINGS.md §4.5). A default request uses the first
+  size, in the requested shape, that moves no monitor: the configured size, then narrower ones down to 1,024
   points, then the first one wider than main. Explicit presets keep their exact size or are
   refused. Other SpaceO displays may be pushed, but not onto a monitor. The constructor repeats
   the check against the current layout before it claims an identity or records a mutation, so

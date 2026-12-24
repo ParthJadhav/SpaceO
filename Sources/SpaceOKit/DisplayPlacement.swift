@@ -38,16 +38,17 @@ struct DisplayPlacement: Sendable {
             (CGPoint(x: 0, y: main.height), CGVector(dx: 0, dy: size.height)),
             (CGPoint(x: -size.width, y: 0), CGVector(dx: -size.width, dy: 0)),
         ]
-        let costs = sides.map { Self.cost(of: $0.origin) }
-        // Which of two equally cheap sides wins is unknown, so both must be clear.
-        return zip(sides, costs).allSatisfy { side, cost in
-            costs.contains { $0 < cost } || isClear(CGRect(origin: side.origin, size: size), push: side.push)
+        // The first of equally cheap sides wins: a display as wide as main was measured going right
+        // (FINDINGS.md 4.5). If a tie ever goes the other way, the check after attachment catches it.
+        let side = sides.dropFirst().reduce(sides[0]) { best, next in
+            Self.cost(of: next.origin) < Self.cost(of: best.origin) ? next : best
         }
+        return isClear(CGRect(origin: side.origin, size: size), push: side.push)
     }
 
     /// The first size with `requested`'s shape that moves no monitor: the request itself, then
     /// narrower ones, then the first one wider than main. Width decides the side, because a
-    /// display narrower than main goes to its left and a wider one to its right. Scaled heights
+    /// display narrower than main goes to its left and any other to its right. Scaled heights
     /// are even, like ordinary display modes: a mode macOS refuses would open the safety circuit.
     func size(near requested: CGSize, admits: (CGSize) -> Bool = { _ in true }) -> CGSize? {
         guard let main, requested.width > 0 else { return nil }

@@ -66,12 +66,14 @@ final class DisplayPlacementTests: XCTestCase {
         }
     }
 
-    func testEquallyCheapSidesMustBothBeClear() {
-        let sameWidth = CGSize(width: 1_512, height: 850)
-        XCTAssertTrue(placement(laptop).movesNoMonitor(attaching: sameWidth))
-        for x in [CGFloat(1_512), -1_920] {
-            XCTAssertFalse(placement(laptop, CGRect(x: x, y: 0, width: 1_920, height: 1_080))
-                .movesNoMonitor(attaching: sameWidth))
+    func testADisplayAsWideAsMainGoesRight() {
+        // Left and right cost the same. FINDINGS.md 4.5 measured 1920x1080 at (1920, 0) beside such a main.
+        for size in [standard, CGSize(width: 2_560, height: 1_440)] {
+            let main = CGRect(origin: .zero, size: size)
+            let onTheLeft = placement(main, main.offsetBy(dx: -size.width, dy: 0))
+            XCTAssertNil(onTheLeft.refusal(attaching: size))
+            XCTAssertEqual(onTheLeft.size(near: size), size)
+            XCTAssertFalse(placement(main, main.offsetBy(dx: size.width, dy: 0)).movesNoMonitor(attaching: size))
         }
     }
 

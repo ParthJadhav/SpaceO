@@ -175,7 +175,8 @@ It starts at `(0, 0)` and is placed right after main, before main's neighbours. 
 the top, right, bottom and left of main. The cost is `(dx/4)² + dy²`, 10% less when edges align.
 The lowest cost wins, and monitors it overlaps are pushed. A 1920×1080 display beside a 1512×982
 main therefore goes right (`378² < 480²`) and pushes a monitor that is there (#70). A display
-narrower than main goes left. `DisplayPlacement` uses this to choose a size that moves nothing.
+narrower than main goes left. One exactly as wide as main ties, and went right when measured
+(§4.5: 1920×1080 at `(1920, 0)`). `DisplayPlacement` uses this to choose a size that moves nothing.
 
 **[not run yet]** `probes/probe8.m` tests whether a narrower move avoids both problems above:
 attach at 64×64, move only SpaceO's display with `kCGConfigureForSession` to the bottom-right

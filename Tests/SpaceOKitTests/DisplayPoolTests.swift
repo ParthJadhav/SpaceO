@@ -131,6 +131,20 @@ final class DisplayPoolTests: XCTestCase {
         XCTAssertEqual(pool.usage().creationsInLastMinute, 1, "a refusal before attaching is not a creation")
     }
 
+    func testAPresetAsWideAsMainAttachesBesideAMonitorOnTheLeft() throws {
+        for size in [small, large] {
+            let main = CGRect(origin: .zero, size: size)
+            let backing = Backing(id: 97_600, size: size)
+            let pool = DisplayPool(stageFactory: { name, _, _, _ in
+                Stage(testingBacking: backing, name: name, onlineDisplayIDs: { backing.onlineIDs })
+            }, placement: {
+                DisplayPlacement(main: main, monitors: [main, main.offsetBy(dx: -size.width, dy: 0)])
+            }, stageRetirer: { $0.invalidate(waitingForRemoval: 0) })
+            defer { pool.releaseAll() }
+            XCTAssertEqual(try pool.allocateExclusive(size: size).frame.size, size)
+        }
+    }
+
     func testABoxedInMainAttachesNothing() {
         let pool = crowdedPool(boxedIn: true) { _ in XCTFail("this layout has no size that leaves monitors in place") }
         XCTAssertThrowsError(try pool.allocate())
