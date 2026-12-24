@@ -668,7 +668,9 @@ public actor ChromiumBridge {
         do {
             for params in events {
                 let type = params["type"] as? String
-                if type == "mousePressed" || type == "rawKeyDown" { pressAttempted = true }
+                if type == "mousePressed" || type == "rawKeyDown" || type == "keyDown" {
+                    pressAttempted = true
+                }
                 try await send(method, params, binding: binding)
             }
         } catch {
@@ -846,6 +848,8 @@ public actor ChromiumBridge {
         let key: String
         let code: String
         let modifiers: Int
+        /// The character the page should receive, or nil for shortcuts and non-printing keys.
+        let text: String?
     }
 
     /// Builds and dispatches both CDP key events. Shared-clipboard shortcuts are refused
@@ -855,7 +859,7 @@ public actor ChromiumBridge {
         dispatch: ([String: Any]) async throws -> Void
     ) async throws {
         // CDP offers no isolated macOS pasteboard transaction either. Refuse before sending
-        // rawKeyDown, including modified Command-C/X/V variants that an application may bind.
+        // any key event, including modified Command-C/X/V variants that an application may bind.
         try combo.requireClipboardSafeRoute()
         for params in try keyEvents(for: combo) {
             try await dispatch(params)
@@ -863,6 +867,14 @@ public actor ChromiumBridge {
     }
 
     private static func keyEvents(for combo: KeyCombo) throws -> [[String: Any]] {
+        // Chromium itself binds Shift-Forward Delete to Cut, which writes the shared pasteboard.
+        // Native delivery is unaffected: there AppKit turns the key into a plain forward delete.
+        guard !(combo.keyCode == 117 && combo.flags.contains(.maskShift)) else {
+            throw SpaceOError.unsupportedTarget(
+                "Shift-Forward Delete is Cut in Chromium and can overwrite the shared user "
+                + "pasteboard. Use forwarddelete to delete, or cmd+x to cut into the session "
+                + "clipboard.")
+        }
         let key = try devToolsKey(for: combo)
         let common: [String: Any] = [
             "windowsVirtualKeyCode": key.windowsVirtualKeyCode,
@@ -872,40 +884,70 @@ public actor ChromiumBridge {
             "modifiers": key.modifiers,
         ]
         var down = common
-        down["type"] = "rawKeyDown"
+        // Only `keyDown` with `text` makes Chromium insert a character; `rawKeyDown` does not.
+        down["type"] = key.text == nil ? "rawKeyDown" : "keyDown"
+        down["text"] = key.text
+        // On macOS, Command-A becomes an editing command outside the page, so a synthetic key
+        // event has to name that command itself or nothing is selected.
+        if NativeTextInput.isSelectAll(combo) { down["commands"] = ["selectAll"] }
         var up = common
         up["type"] = "keyUp"
         return [down, up]
     }
 
-    static func devToolsKey(for combo: KeyCombo) throws -> DevToolsKey {
-        let map: [CGKeyCode: (windows: Int, key: String, code: String)] = [
-            8: (67, "c", "KeyC"),
-            7: (88, "x", "KeyX"),
+    /// US-layout DOM values for every key `KeyCombo` can parse.
+    private static let devToolsKeys: [CGKeyCode: (windows: Int, key: String, code: String)] = {
+        var map: [CGKeyCode: (windows: Int, key: String, code: String)] = [
             36: (13, "Enter", "Enter"),
             48: (9, "Tab", "Tab"),
+            49: (32, " ", "Space"),
             51: (8, "Backspace", "Backspace"),
             53: (27, "Escape", "Escape"),
+            115: (36, "Home", "Home"),
+            116: (33, "PageUp", "PageUp"),
+            117: (46, "Delete", "Delete"),
+            119: (35, "End", "End"),
+            121: (34, "PageDown", "PageDown"),
             123: (37, "ArrowLeft", "ArrowLeft"),
             124: (39, "ArrowRight", "ArrowRight"),
             125: (40, "ArrowDown", "ArrowDown"),
             126: (38, "ArrowUp", "ArrowUp"),
         ]
-        guard let mapped = map[combo.keyCode] else {
+        for (name, keyCode) in KeyCombo.keyCodes {
+            let upper = name.uppercased()
+            if name.count == 1, let ascii = Character(upper).asciiValue {
+                // Windows virtual-key codes for letters and digits are their ASCII values.
+                map[keyCode] = (Int(ascii), name, (Int(name) == nil ? "Key" : "Digit") + upper)
+            } else if name.hasPrefix("f"), let number = Int(name.dropFirst()) {
+                map[keyCode] = (111 + number, upper, upper)
+            }
+        }
+        return map
+    }()
+
+    private static let shiftedDigits = [
+        "1": "!", "2": "@", "3": "#", "4": "$", "5": "%",
+        "6": "^", "7": "&", "8": "*", "9": "(", "0": ")",
+    ]
+
+    static func devToolsKey(for combo: KeyCombo) throws -> DevToolsKey {
+        guard let mapped = devToolsKeys[combo.keyCode] else {
             throw SpaceOError.badRequest(
                 "that key is not one the browser bridge knows")
         }
 
         let modifiers = try devToolsModifiers(combo.flags)
 
-        let renderedKey = combo.flags.contains(.maskShift)
-            && mapped.key.count == 1
-            ? mapped.key.uppercased() : mapped.key
+        let printable = mapped.key.count == 1
+        let renderedKey = combo.flags.contains(.maskShift) && printable
+            ? shiftedDigits[mapped.key] ?? mapped.key.uppercased() : mapped.key
+        let isShortcut = !combo.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate])
         return DevToolsKey(
             windowsVirtualKeyCode: mapped.windows,
             key: renderedKey,
             code: mapped.code,
-            modifiers: modifiers)
+            modifiers: modifiers,
+            text: printable && !isShortcut ? renderedKey : nil)
     }
 
     /// Chromium's evaluation budget is shorter than the ten-second transport deadline, so a

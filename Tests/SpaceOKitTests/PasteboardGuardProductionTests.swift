@@ -49,7 +49,8 @@ final class PasteboardGuardProductionTests: XCTestCase {
     func testOrdinaryAndShiftedWebKeysStillDispatchWithCorrectDOMKey() async throws {
         var events: [[String: Any]] = []
         try await ChromiumBridge.deliverKey(KeyCombo.parse("shift+c")) { events.append($0) }
-        XCTAssertEqual(events.compactMap { $0["type"] as? String }, ["rawKeyDown", "keyUp"])
+        XCTAssertEqual(events.compactMap { $0["type"] as? String }, ["keyDown", "keyUp"])
+        XCTAssertEqual(events.map { $0["text"] as? String }, ["C", nil])
         for event in events {
             XCTAssertEqual(event["key"] as? String, "C")
             XCTAssertEqual(event["code"] as? String, "KeyC")

@@ -6,6 +6,14 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Replacing text in a web page (`spaceo type --web --replace`, or `spaceo_type` with `web` and
+  `replace`) failed before typing anything. It now selects the field's contents and types over them.
+- Key presses in web pages now work for every key SpaceO accepts, including letters, digits,
+  space, Page Up/Down, Home, End, forward delete and F1–F12. Clipboard shortcuts are still refused,
+  including Shift-Forward Delete, which Chromium treats as Cut.
+
 ## [1.1.2] - 2026-12-22
 
 ### Added

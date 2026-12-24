@@ -673,7 +673,7 @@ final class ChromiumBridgeTests: XCTestCase {
         let bridge = ChromiumBridge(port: server.port, commandExecutor: { _, params in
             let type = params["type"] as? String ?? ""
             log.append(type)
-            if type == "mousePressed" || type == "rawKeyDown" {
+            if ["mousePressed", "rawKeyDown", "keyDown"].contains(type) {
                 withUnsafeCurrentTask { $0?.cancel() }
             }
             return [:]
@@ -705,6 +705,156 @@ final class ChromiumBridgeTests: XCTestCase {
                                         expected: ["rawKeyDown", "keyUp"])
     }
 
+    func testCancelledPrintableKeyStillReleasesItsKey() async throws {
+        try await checkCancelledGesture({ try await $0.key("a") },
+                                        expected: ["keyDown", "keyUp"])
+    }
+
+    // MARK: - Key mapping
+
+    private func keyEvents(_ combo: String) async throws -> [[String: Any]] {
+        var events: [[String: Any]] = []
+        try await ChromiumBridge.deliverKey(KeyCombo.parse(combo)) { events.append($0) }
+        return events
+    }
+
+    /// Checks both events of one press. `text` is what the page should receive as a character.
+    private func assertKey(_ combo: String, windows: Int, native: Int, key: String, code: String,
+                           modifiers: Int = 0, text: String? = nil) async throws {
+        let events = try await keyEvents(combo)
+        XCTAssertEqual(events.map { $0["type"] as? String },
+                       [text == nil ? "rawKeyDown" : "keyDown", "keyUp"], combo)
+        XCTAssertEqual(events.map { $0["text"] as? String }, [text, nil], combo)
+        for event in events {
+            XCTAssertEqual(event["windowsVirtualKeyCode"] as? Int, windows, combo)
+            XCTAssertEqual(event["nativeVirtualKeyCode"] as? Int, native, combo)
+            XCTAssertEqual(event["key"] as? String, key, combo)
+            XCTAssertEqual(event["code"] as? String, code, combo)
+            XCTAssertEqual(event["modifiers"] as? Int, modifiers, combo)
+            XCTAssertNil(event["commands"], combo)
+        }
+    }
+
+    func testLetterKeysReachThePageAsCharacters() async throws {
+        let letters: [(key: String, windows: Int, native: Int, code: String)] = [
+            ("a", 65, 0, "KeyA"), ("b", 66, 11, "KeyB"), ("c", 67, 8, "KeyC"),
+            ("d", 68, 2, "KeyD"), ("e", 69, 14, "KeyE"), ("f", 70, 3, "KeyF"),
+            ("g", 71, 5, "KeyG"), ("h", 72, 4, "KeyH"), ("i", 73, 34, "KeyI"),
+            ("j", 74, 38, "KeyJ"), ("k", 75, 40, "KeyK"), ("l", 76, 37, "KeyL"),
+            ("m", 77, 46, "KeyM"), ("n", 78, 45, "KeyN"), ("o", 79, 31, "KeyO"),
+            ("p", 80, 35, "KeyP"), ("q", 81, 12, "KeyQ"), ("r", 82, 15, "KeyR"),
+            ("s", 83, 1, "KeyS"), ("t", 84, 17, "KeyT"), ("u", 85, 32, "KeyU"),
+            ("v", 86, 9, "KeyV"), ("w", 87, 13, "KeyW"), ("x", 88, 7, "KeyX"),
+            ("y", 89, 16, "KeyY"), ("z", 90, 6, "KeyZ"),
+        ]
+        XCTAssertEqual(letters.count, 26)
+        for letter in letters {
+            try await assertKey(letter.key, windows: letter.windows, native: letter.native,
+                                key: letter.key, code: letter.code, text: letter.key)
+            let upper = letter.key.uppercased()
+            try await assertKey("shift+" + letter.key, windows: letter.windows, native: letter.native,
+                                key: upper, code: letter.code, modifiers: 8, text: upper)
+        }
+    }
+
+    func testDigitKeysReachThePageAsCharacters() async throws {
+        let digits: [(key: String, shifted: String, windows: Int, native: Int, code: String)] = [
+            ("0", ")", 48, 29, "Digit0"), ("1", "!", 49, 18, "Digit1"),
+            ("2", "@", 50, 19, "Digit2"), ("3", "#", 51, 20, "Digit3"),
+            ("4", "$", 52, 21, "Digit4"), ("5", "%", 53, 23, "Digit5"),
+            ("6", "^", 54, 22, "Digit6"), ("7", "&", 55, 26, "Digit7"),
+            ("8", "*", 56, 28, "Digit8"), ("9", "(", 57, 25, "Digit9"),
+        ]
+        for digit in digits {
+            try await assertKey(digit.key, windows: digit.windows, native: digit.native,
+                                key: digit.key, code: digit.code, text: digit.key)
+            try await assertKey("shift+" + digit.key, windows: digit.windows, native: digit.native,
+                                key: digit.shifted, code: digit.code, modifiers: 8, text: digit.shifted)
+        }
+    }
+
+    func testSpaceNavigationAndFunctionKeysReachThePage() async throws {
+        try await assertKey("space", windows: 32, native: 49, key: " ", code: "Space", text: " ")
+        try await assertKey("shift+space", windows: 32, native: 49, key: " ", code: "Space",
+                            modifiers: 8, text: " ")
+        let keys: [(name: String, windows: Int, native: Int, dom: String)] = [
+            ("pageup", 33, 116, "PageUp"), ("pagedown", 34, 121, "PageDown"),
+            ("end", 35, 119, "End"), ("home", 36, 115, "Home"),
+            ("forwarddelete", 46, 117, "Delete"),
+            ("f1", 112, 122, "F1"), ("f2", 113, 120, "F2"), ("f3", 114, 99, "F3"),
+            ("f4", 115, 118, "F4"), ("f5", 116, 96, "F5"), ("f6", 117, 97, "F6"),
+            ("f7", 118, 98, "F7"), ("f8", 119, 100, "F8"), ("f9", 120, 101, "F9"),
+            ("f10", 121, 109, "F10"), ("f11", 122, 103, "F11"), ("f12", 123, 111, "F12"),
+        ]
+        for key in keys {
+            try await assertKey(key.name, windows: key.windows, native: key.native,
+                                key: key.dom, code: key.dom)
+        }
+    }
+
+    func testEditingAndArrowKeysKeepTheirEvents() async throws {
+        let keys: [(name: String, windows: Int, native: Int, dom: String)] = [
+            ("return", 13, 36, "Enter"), ("tab", 9, 48, "Tab"), ("delete", 8, 51, "Backspace"),
+            ("escape", 27, 53, "Escape"), ("left", 37, 123, "ArrowLeft"),
+            ("right", 39, 124, "ArrowRight"), ("down", 40, 125, "ArrowDown"), ("up", 38, 126, "ArrowUp"),
+        ]
+        for key in keys {
+            try await assertKey(key.name, windows: key.windows, native: key.native,
+                                key: key.dom, code: key.dom)
+        }
+    }
+
+    func testEveryKeyThatParsesHasABrowserMapping() {
+        for (name, keyCode) in KeyCombo.keyCodes {
+            XCTAssertNoThrow(try ChromiumBridge.devToolsKey(for: KeyCombo(keyCode: keyCode, flags: [])), name)
+        }
+    }
+
+    /// A shortcut must not also insert its letter, and only exactly Command-A selects all.
+    func testShortcutsCarryNoTextOrEditingCommand() async throws {
+        try await assertKey("cmd+s", windows: 83, native: 1, key: "s", code: "KeyS", modifiers: 4)
+        try await assertKey("ctrl+a", windows: 65, native: 0, key: "a", code: "KeyA", modifiers: 2)
+        try await assertKey("alt+1", windows: 49, native: 18, key: "1", code: "Digit1", modifiers: 1)
+        try await assertKey("cmd+shift+a", windows: 65, native: 0, key: "A", code: "KeyA", modifiers: 12)
+    }
+
+    func testFnModifiedKeysAreStillRefused() async {
+        do {
+            _ = try await keyEvents("fn+a")
+            XCTFail("the bridge cannot carry fn")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("modifier is not supported"), "\(error)")
+        }
+    }
+
+    /// The exact sequence behind `type --web --replace`.
+    func testReplaceSelectsAllBeforeInsertingText() async throws {
+        let server = try XCTUnwrap(FakeDevTools(behavior: .body { port in
+            Self.listing([(id: "A", title: "one")], port: port)
+        }))
+        defer { server.stop() }
+        let log = CommandLog()
+        let bridge = ChromiumBridge(port: server.port, commandExecutor: { method, params in
+            let commands = (params["commands"] as? [String])?.joined(separator: ",") ?? "none"
+            switch method {
+            case "Input.dispatchKeyEvent":
+                XCTAssertEqual(params["code"] as? String, "KeyA")
+                XCTAssertEqual(params["modifiers"] as? Int, 4)
+                XCTAssertNil(params["text"], "Command-A must not type a letter")
+                log.append("\(params["type"] as? String ?? "") commands=\(commands)")
+            default:
+                log.append("\(method) \(params["text"] as? String ?? "")")
+            }
+            return [:]
+        })
+        try await bridge.attach(toTargetID: "A")
+        try await bridge.key(KeyCombo(keyCode: 0, flags: .maskCommand))
+        try await bridge.type("new value")
+        XCTAssertEqual(log.events, ["rawKeyDown commands=selectAll", "keyUp commands=none",
+                                    "Input.insertText new value"])
+        await bridge.detach()
+    }
+
     func testPublicKeyRejectsClipboardShortcutsBeforeTransport() async throws {
         let log = CommandLog()
         let bridge = ChromiumBridge(port: 1, commandExecutor: { method, _ in
@@ -722,6 +872,33 @@ final class ChromiumBridgeTests: XCTestCase {
             }
         }
         XCTAssertTrue(log.events.isEmpty)
+    }
+
+    /// Chromium binds Shift-Forward Delete to Cut, which writes the user's shared pasteboard.
+    func testShiftForwardDeleteIsRefusedBeforeDispatch() async throws {
+        let log = CommandLog()
+        let bridge = ChromiumBridge(port: 1, commandExecutor: { method, _ in
+            log.append(method)
+            return [:]
+        })
+        for shortcut in ["shift+forwarddelete", "ctrl+shift+forwarddelete"] {
+            let combo = try KeyCombo.parse(shortcut)
+            let routes: [() async throws -> Void] = [
+                { try await bridge.key(combo) },
+                { try await ChromiumBridge.deliverKey(combo) { _ in log.append("deliverKey") } },
+            ]
+            for route in routes {
+                do {
+                    try await route()
+                    XCTFail("\(shortcut) must be refused")
+                } catch SpaceOError.unsupportedTarget(let reason) {
+                    XCTAssertTrue(reason.contains("shared user pasteboard"), reason)
+                } catch {
+                    XCTFail("clipboard refusal must precede binding/transport checks: \(error)")
+                }
+            }
+        }
+        XCTAssertTrue(log.events.isEmpty, "\(log.events)")
     }
 
     func testGestureCleanupNeverReleasesOnAReboundPage() async throws {
