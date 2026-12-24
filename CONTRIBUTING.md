@@ -7,8 +7,9 @@ requests are easiest to review. Explain the concrete problem, behavior change, a
 Use your GitHub noreply address for public commits. Enable **Keep my email addresses private**
 and **Block command line pushes that expose my email** in [GitHub email settings](https://github.com/settings/emails).
 Local Git configuration alone does not govern GitHub-generated squash commits. Maintainers must
-select the intended author's noreply address explicitly when merging and check the resulting
-metadata; see [the privacy guidance](SECURITY.md#public-identity-and-private-credentials).
+name the address the author chose for their commits when merging and check the resulting
+metadata. The owner commits under the email in their own Git settings; see
+[the privacy guidance](SECURITY.md#public-identity-and-private-credentials).
 
 Run `make verify-release` and `git diff --check` before opening a pull request. Changes to
 release automation also require `bash Tests/ReleaseSecurityTests.sh`,

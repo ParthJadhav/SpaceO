@@ -69,10 +69,11 @@ currently `arm64` only; CI and release workflows pin their own Xcode and Swift v
 
 ## Conventions
 
-- Use GitHub noreply email addresses for public commits and tags. For GitHub CLI merges, pass
-  `--author-email` with the intended author's GitHub noreply address explicitly; local Git
-  configuration does not control GitHub's generated merge metadata. Check the resulting remote
-  author and committer metadata without printing personal values.
+- Commit and tag the owner's work under the email in their global Git settings, without an override.
+  They chose to show it publicly, so do not swap in a GitHub noreply address. Local Git configuration
+  does not control the commit GitHub creates for a merge, so name the same address there:
+  `gh pr merge --squash --author-email "$(git config --global user.email)"`. Other contributors choose
+  their own address (see `CONTRIBUTING.md`). Never write a real address into a tracked file.
 - Prefer Accessibility actions over coordinate input. Treat unconfirmed delivery as unconfirmed;
   never turn an attempted action into a success claim without evidence.
 - Keep CLI, daemon protocol, MCP schemas, limits, lease handling, and help text aligned when adding

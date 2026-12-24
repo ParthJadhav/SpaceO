@@ -63,7 +63,8 @@ to reject another developer's signed software. Removing the check would weaken v
 would not conceal identity already present in downloaded signatures. Signing private keys,
 certificate-export passwords, notarization keys, and GitHub tokens must remain private.
 
-Use a GitHub-provided noreply address for Git commits. Source edits do not remove personal email
+Use a GitHub-provided noreply address for Git commits unless you want your address to be public, as
+the owner does for their own commits. Source edits do not remove personal email
 addresses from previous commit objects, old pull-request diffs, cached content, or existing clones.
 History removal needs a coordinated rewrite and, for a released commit, a replacement provenance
 plan. Never publish a mailmap containing the email being removed as a privacy fix.
@@ -71,8 +72,8 @@ plan. Never publish a mailmap containing the email being removed as a privacy fi
 GitHub-generated squash commits can use an account email even when every local commit uses
 noreply metadata. Enable **Keep my email addresses private** and **Block command line pushes
 that expose my email** in [GitHub email settings](https://github.com/settings/emails).
-For CLI merges, use `gh pr merge NUMBER --squash --author-email GITHUB_NOREPLY_ADDRESS`, choosing
-the intended author's GitHub noreply address, and inspect the resulting remote author and
+For CLI merges, use `gh pr merge NUMBER --squash --author-email ADDRESS`, with the
+address the intended author chose for their commits, and inspect the resulting remote author and
 committer metadata without printing personal values. Do not infer web/API merge privacy from
 `git config user.email`. Repository metadata restrictions require an eligible GitHub Enterprise
 organization; ordinary branch protection and content scans do not enforce this setting.
