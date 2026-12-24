@@ -440,7 +440,11 @@ final class DisplaySafetyTests: XCTestCase {
     }
 
     func testARestoredLayoutIsRefusedWithoutAskingForARearrangement() throws {
-        let layout = configuration([userDisplay()])
+        // The reported layout (#70): a MacBook with a monitor to the right of its panel.
+        let layout = configuration([
+            userDisplay(bounds: CGRect(x: 0, y: 0, width: 1512, height: 982)),
+            userDisplay(id: 2, main: false, bounds: CGRect(x: 1512, y: -603, width: 2048, height: 1152)),
+        ])
         let refusal = try XCTUnwrap(Stage.admissionFailure(
             configuration: layout, rejectedLayout: layout.fingerprint, foreignDisplayIDs: []))
         XCTAssertFalse(refusal.contains("System Settings"), refusal)

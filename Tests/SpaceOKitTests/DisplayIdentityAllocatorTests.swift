@@ -104,6 +104,7 @@ final class DisplayIdentityAllocatorTests: XCTestCase {
         XCTAssertNotEqual(small.serial, large.serial)
     }
 
+#if DISPLAY_PLACEMENT
     func testEachMonitorArrangementHasItsOwnIdentity() throws {
         let allocator = DisplayIdentityAllocator(path: nil)
         func serial(_ arrangement: String?) throws -> UInt32 {
@@ -118,6 +119,7 @@ final class DisplayIdentityAllocatorTests: XCTestCase {
         XCTAssertEqual(Set(serials).count, 3)
         XCTAssertEqual(try serial("a1"), serials[1], "returning to an arrangement reuses its identity")
     }
+#endif
 
     func testAllSlotsBusyRefusesInsteadOfMintingAnIdentity() throws {
         let allocator = DisplayIdentityAllocator(path: path)

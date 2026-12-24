@@ -82,6 +82,7 @@ final class DisplayPoolTests: XCTestCase {
         }, stageRetirer: { pass.retire($0) }, retirementNow: { pass.now() })
     }
 
+#if DISPLAY_PLACEMENT
     /// A 1512x982 main with one monitor to its right, and optionally one to its left.
     private func crowdedPool(boxedIn: Bool = false, attached: @escaping (CGSize) -> Void) -> DisplayPool {
         let main = CGRect(x: 0, y: 0, width: 1_512, height: 982)
@@ -137,6 +138,7 @@ final class DisplayPoolTests: XCTestCase {
         XCTAssertEqual(pool.displayCount, 0)
         XCTAssertEqual(pool.usage().creationsInLastMinute, 0)
     }
+#endif
 
     private let small = CGSize(width: 1_920, height: 1_080)
     private let large = CGSize(width: 2_560, height: 1_440)

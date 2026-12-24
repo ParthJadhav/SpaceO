@@ -47,7 +47,10 @@ let package = Package(
         ),
         .testTarget(
             name: "SpaceOKitTests",
-            dependencies: ["SpaceOKit", "SpaceOMCP", "SpaceOPrivate", "SpaceOViewer"]
+            dependencies: ["SpaceOKit", "SpaceOMCP", "SpaceOPrivate", "SpaceOViewer"],
+            // Tests that call the placement API sit behind this flag. Sources from before that API
+            // come with a manifest that lacks it, so the regression tests still build against them.
+            swiftSettings: [.define("DISPLAY_PLACEMENT")]
         ),
     ]
 )

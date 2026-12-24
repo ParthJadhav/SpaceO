@@ -2,6 +2,7 @@ import CoreGraphics
 import XCTest
 @testable import SpaceOKit
 
+#if DISPLAY_PLACEMENT
 /// Pure geometry: macOS picks a side of main for a new display and pushes whatever is there.
 final class DisplayPlacementTests: XCTestCase {
     private let laptop = CGRect(x: 0, y: 0, width: 1_512, height: 982)
@@ -120,3 +121,4 @@ final class DisplayPlacementTests: XCTestCase {
         XCTAssertNotEqual(extended.arrangement, otherMain.arrangement)
     }
 }
+#endif
