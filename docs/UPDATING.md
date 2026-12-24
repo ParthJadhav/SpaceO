@@ -35,8 +35,13 @@ still counts as a match. `unknown` means the daemon is older than this check.
 
 ## Is a newer version available?
 
-- **Releases:** check the [GitHub releases page](https://github.com/ParthJadhav/SpaceO/releases).
-  `VERSION` on `main` may be ahead of the latest published release.
+- **Releases:** run `spaceo doctor`. When a newer release exists, Host shows one
+  `update available` line with its version, the upgrade command, and a link to the release notes.
+  Doctor never downloads or installs it, and its exit code does not change. No line means you are
+  current or the check got no answer; `spaceo doctor --json` tells them apart
+  (`update.available` is `false` or `null`). You can also read the
+  [GitHub releases page](https://github.com/ParthJadhav/SpaceO/releases). `VERSION` on `main` may
+  be ahead of the latest published release.
 - **Source builds:** compare your checkout with `main`:
 
   ```bash
@@ -47,6 +52,11 @@ still counts as a match. `unknown` means the daemon is older than this check.
 
 - **Changelog:** [CHANGELOG.md](../CHANGELOG.md) lists what changed, including under
   `[Unreleased]` for builds from `main`.
+
+Each `doctor` run sends GitHub one plain web request for the latest release page, the same address
+the installer uses, and waits at most 3 seconds. It carries no version, identifier, or cookie;
+GitHub sees your IP address, as with any web request. Skip it with
+`spaceo doctor --no-update-check`. The daemon and MCP server never make this request.
 
 ## Restart the daemon after any upgrade
 

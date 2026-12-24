@@ -31,6 +31,8 @@ final class ChromiumBridgeTests: XCTestCase {
             case oversized(chunk: String, chunkCount: Int, declaredLength: Int?)
             case streaming(chunk: String, chunkCount: Int)
             case stalled(sendHeaders: Bool)
+            /// The exact response, status line included.
+            case raw(String)
         }
 
         let port: Int
@@ -117,6 +119,8 @@ final class ChromiumBridgeTests: XCTestCase {
                         _ = send(client, header, header.utf8.count, 0)
                     }
                     _ = recv(client, &scratch, scratch.count, 0)
+                case .raw(let response):
+                    _ = send(client, response, response.utf8.count, 0)
                 case .body(let make):
                     let json = make(port)
                     let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"

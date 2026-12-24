@@ -6,6 +6,13 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ## [Unreleased]
 
+### Added
+
+- `spaceo doctor` tells you when a newer release exists, in one line with the version, the upgrade
+  command and a link to the release notes. `--json` has the same details under `update`. The check
+  waits at most 3 seconds, prints nothing when offline, never changes the exit code and downloads
+  nothing. Skip it with `--no-update-check`.
+
 ### Fixed
 
 - Replacing text in a web page (`spaceo type --web --replace`, or `spaceo_type` with `web` and

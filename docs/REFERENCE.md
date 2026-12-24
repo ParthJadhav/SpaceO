@@ -56,6 +56,13 @@ or MCP `spaceo_pool_trim` with `operator: true` retires idle displays only; acti
 their reservations. Host-health refusal retains display owners and blocks further display work.
 See [display safety](DISPLAY_SAFETY.md) for the persistent limits and recovery requirements.
 
+`spaceo doctor` also asks GitHub for the latest release, for at most 3 seconds, and prints one
+`update available` line when it is newer than the CLI. `--no-update-check` skips the request. With
+`--json`, `update.available` is `true`, `false`, or `null` when the check was skipped or got no
+answer; `update.latestVersion` is the release found; `update.upgradeCommand` and
+`update.releaseNotesURL` are `null` unless an update is available. The check never affects `ok`,
+readiness, or the exit code. See [Keeping SpaceO up to date](UPDATING.md#is-a-newer-version-available).
+
 The daemon appends every failed request, janitor reclamation, and lifecycle event as one JSON
 line to `~/Library/Logs/SpaceO/daemon.log` (path shown by `spaceo doctor`; override with
 `SPACEO_LOG_FILE`; log every request with `SPACEO_LOG_METRICS=1` or

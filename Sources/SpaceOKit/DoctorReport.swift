@@ -86,6 +86,8 @@ public struct DoctorReport: Sendable {
     public var pointerCrossings: [PointerCrossing]?
     public var displayAdmissionFailure: String?
     public var hostHealthPreview: DisplayHostHealthReport?
+    /// nil when the release check was skipped or got no answer. Never a blocker.
+    public var update: UpdateCheck?
 
     public var hasDisplayBlocker: Bool {
         effectiveDisplaySafety?.allowsCreation == false || displayAdmissionFailure != nil
@@ -204,6 +206,10 @@ public struct DoctorReport: Sendable {
         lines.append("Host")
         lines.append(Self.row("macOS", macOS))
         lines.append(Self.row("cli version", "\(cliVersion) (\(cliPath))"))
+        if let update, update.isNewer {
+            lines.append(Self.row("update available", "\(update.latestVersion) — upgrade with "
+                + "`\(UpdateCheck.upgradeCommand)`; release notes: \(update.releaseNotesURL)"))
+        }
         lines.append("  runtime APIs:")
         for item in capabilities where !Self.permissionCapabilities.contains(item.name) {
             lines += Self.capabilityLine(item)
