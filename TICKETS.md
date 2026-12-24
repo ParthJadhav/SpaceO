@@ -24,6 +24,12 @@ Status definitions:
 
 ## Active milestone
 
+### December 24 starting agents with screens off (#38)
+
+- Open — [design only, not implemented](docs/plans/2026-12-24-screens-off-start.md). New agent
+  displays are still refused while no user screen is active. The proposal never adds or removes a
+  display while a screen sleeps; it needs supervised trials and owner decisions first. #38 stays open.
+
 ### December 18 Viewer hid a refused display removal
 
 - In verification — Viewer 1.1.0 sent two operator `pool.remove` requests to the
