@@ -912,11 +912,24 @@ public actor ChromiumBridge {
             124: (39, "ArrowRight", "ArrowRight"),
             125: (40, "ArrowDown", "ArrowDown"),
             126: (38, "ArrowUp", "ArrowUp"),
+            24: (187, "=", "Equal"),
+            27: (189, "-", "Minus"),
+            30: (221, "]", "BracketRight"),
+            33: (219, "[", "BracketLeft"),
+            39: (222, "'", "Quote"),
+            41: (186, ";", "Semicolon"),
+            42: (220, "\\", "Backslash"),
+            43: (188, ",", "Comma"),
+            44: (191, "/", "Slash"),
+            47: (190, ".", "Period"),
+            50: (192, "`", "Backquote"),
         ]
         for (name, keyCode) in KeyCombo.keyCodes {
             let upper = name.uppercased()
-            if name.count == 1, let ascii = Character(upper).asciiValue {
+            if name.count == 1, let ascii = Character(upper).asciiValue,
+               Character(upper).isLetter || Character(upper).isNumber {
                 // Windows virtual-key codes for letters and digits are their ASCII values.
+                // Punctuation is listed above: its ASCII values are other keys (`.` is Delete).
                 map[keyCode] = (Int(ascii), name, (Int(name) == nil ? "Key" : "Digit") + upper)
             } else if name.hasPrefix("f"), let number = Int(name.dropFirst()) {
                 map[keyCode] = (111 + number, upper, upper)
@@ -925,9 +938,11 @@ public actor ChromiumBridge {
         return map
     }()
 
-    private static let shiftedDigits = [
+    private static let shiftedCharacters = [
         "1": "!", "2": "@", "3": "#", "4": "$", "5": "%",
         "6": "^", "7": "&", "8": "*", "9": "(", "0": ")",
+        ",": "<", ".": ">", "/": "?", ";": ":", "'": "\"",
+        "[": "{", "]": "}", "\\": "|", "-": "_", "=": "+", "`": "~",
     ]
 
     static func devToolsKey(for combo: KeyCombo) throws -> DevToolsKey {
@@ -940,7 +955,7 @@ public actor ChromiumBridge {
 
         let printable = mapped.key.count == 1
         let renderedKey = combo.flags.contains(.maskShift) && printable
-            ? shiftedDigits[mapped.key] ?? mapped.key.uppercased() : mapped.key
+            ? shiftedCharacters[mapped.key] ?? mapped.key.uppercased() : mapped.key
         let isShortcut = !combo.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate])
         return DevToolsKey(
             windowsVirtualKeyCode: mapped.windows,

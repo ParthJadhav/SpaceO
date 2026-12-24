@@ -110,7 +110,9 @@ public struct KeyCombo: Sendable, Equatable {
                 "key combo must be 1 through 64 characters and at most 256 UTF-8 bytes")
         }
         let parts = input.lowercased().split(separator: "+").map(String.init)
-        guard let keyName = parts.last else { throw SpaceOError.badRequest("empty key combo") }
+        guard let keyName = parts.last else {
+            throw SpaceOError.badRequest("empty key combo (use 'plus' for the + key)")
+        }
 
         var flags: CGEventFlags = []
         for modifier in parts.dropLast() {
@@ -124,8 +126,12 @@ public struct KeyCombo: Sendable, Equatable {
             }
         }
         guard let code = Self.keyCodes[keyName] else {
-            throw SpaceOError.badRequest("unknown key '\(keyName)' (try a letter, digit, or return/tab/esc/space/delete/arrow)")
+            throw SpaceOError.badRequest(
+                "unknown key '\(keyName)' (try a letter, digit, one of , . / ; ' [ ] \\ - = `, plus, "
+                + "or return/tab/esc/space/delete/arrow)")
         }
+        // `plus` names the character, because `+` separates keys: Shift and `=` on a US keyboard.
+        if keyName == "plus" { flags.insert(.maskShift) }
         return KeyCombo(keyCode: code, flags: flags)
     }
 
@@ -139,6 +145,9 @@ public struct KeyCombo: Sendable, Equatable {
             "escape": 53, "esc": 53, "forwarddelete": 117,
             "left": 123, "right": 124, "down": 125, "up": 126,
             "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
+            // US-layout positions; another keyboard layout may put a different character there.
+            ",": 43, ".": 47, "/": 44, ";": 41, "'": 39, "[": 33, "]": 30, "\\": 42,
+            "-": 27, "=": 24, "plus": 24, "`": 50,
         ]
         for n in 1...12 { map["f\(n)"] = CGKeyCode([122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111][n - 1]) }
         return map

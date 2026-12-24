@@ -12,6 +12,10 @@ All notable user-visible changes are recorded here. SpaceO follows
   command and a link to the release notes. `--json` has the same details under `update`. The check
   waits at most 3 seconds, prints nothing when offline, never changes the exit code and downloads
   nothing. Skip it with `--no-update-check`.
+- `spaceo key` and `spaceo_press_key` accept the punctuation keys ``, . / ; ' [ ] \ - = ` ``, in
+  native apps and web pages, so `cmd+,`, `cmd+-` and `/` work. Use `plus` for `+`, as in
+  `cmd+plus`. Keys follow the US layout; another keyboard layout may hit a different key in
+  native apps.
 
 ### Fixed
 

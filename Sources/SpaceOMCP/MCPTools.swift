@@ -1382,7 +1382,7 @@ extension MCPToolCall {
 extension MCPTool {
     static let pressKey = MCPTool(
         "spaceo_press_key", """
-            Press a key or combination: "cmd+s", "return", "tab", "esc". hold_ms holds it; \
+            Press a key or combo: "return", "esc", "cmd+," (US punctuation), "plus" for +. \
             action down/up sends one half (released after 10 s). cmd+c/x/v use the session's \
             private clipboard, never the user's pasteboard.
             """, ["key": ["type": "string", "maxLength": 64, "description": "Key combination."],

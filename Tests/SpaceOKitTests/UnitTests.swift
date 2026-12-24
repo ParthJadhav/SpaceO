@@ -72,6 +72,37 @@ final class UnitTests: XCTestCase {
         XCTAssertEqual(try KeyCombo.parse("f12").keyCode, 111)
     }
 
+    func testPunctuationKeysParseToTheirUSLayoutKeyCodes() throws {
+        let keys: [(name: String, code: CGKeyCode)] = [
+            (",", 43), (".", 47), ("/", 44), (";", 41), ("'", 39), ("[", 33),
+            ("]", 30), ("\\", 42), ("-", 27), ("=", 24), ("`", 50),
+        ]
+        XCTAssertEqual(keys.count, 11)
+        for key in keys {
+            XCTAssertEqual(try KeyCombo.parse(key.name), KeyCombo(keyCode: key.code, flags: []), key.name)
+            XCTAssertEqual(try KeyCombo.parse("cmd+" + key.name),
+                           KeyCombo(keyCode: key.code, flags: .maskCommand), key.name)
+            XCTAssertEqual(try KeyCombo.parse("ctrl+shift+" + key.name),
+                           KeyCombo(keyCode: key.code, flags: [.maskControl, .maskShift]), key.name)
+        }
+    }
+
+    /// `+` separates keys, so the character has a name. On a US keyboard it is Shift and `=`.
+    func testPlusIsNamedBecauseItSeparatesKeys() throws {
+        XCTAssertEqual(try KeyCombo.parse("plus"), KeyCombo(keyCode: 24, flags: .maskShift))
+        XCTAssertEqual(try KeyCombo.parse("shift+plus"), try KeyCombo.parse("plus"))
+        XCTAssertEqual(try KeyCombo.parse("cmd+plus"),
+                       KeyCombo(keyCode: 24, flags: [.maskCommand, .maskShift]))
+        for combo in ["+", "cmd++", "cmd+notakey"] {
+            XCTAssertThrowsError(try KeyCombo.parse(combo), combo) { error in
+                XCTAssertTrue(error.localizedDescription.contains("plus"), "\(error)")
+            }
+        }
+        XCTAssertThrowsError(try KeyCombo.parse("cmd+notakey")) { error in
+            XCTAssertTrue(error.localizedDescription.contains(", . / ; ' [ ] \\ - = `"), "\(error)")
+        }
+    }
+
     func testTypingDurationIsBoundedBeforeInputRoutingChanges() {
         XCTAssertNoThrow(try InputRouter.validateTyping("ordinary text"))
         XCTAssertThrowsError(
