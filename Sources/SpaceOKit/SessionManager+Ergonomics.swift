@@ -508,13 +508,10 @@ extension SessionManager {
                 throw SpaceOError.webTargetAmbiguous(error.description)
             }
         }
-        let outcome: (target: ChromiumBridge.Target, load: String)
-        if request.newTab == true {
-            let target = try await bridge.openInNewTab(url)
-            outcome = (target, "complete")
-        } else {
-            outcome = try await bridge.navigate(to: url, timeout: min(request.timeout ?? 15, 60))
-        }
+        let timeout = min(request.timeout ?? 15, 60)
+        let outcome = request.newTab == true
+            ? try await bridge.openInNewTab(url, timeout: timeout)
+            : try await bridge.navigate(to: url, timeout: timeout)
         var response = Response(ok: true)
         response.navigation = NavigationReceipt(
             title: Self.singleLine(outcome.target.title),

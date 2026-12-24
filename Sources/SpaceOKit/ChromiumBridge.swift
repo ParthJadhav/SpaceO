@@ -1027,15 +1027,21 @@ public actor ChromiumBridge {
         guard url.absoluteString.utf8.count <= 8_192 else {
             throw SpaceOError.badRequest("URL exceeds 8192 bytes")
         }
-        let safeTimeout = timeout.isFinite ? min(max(timeout, 0.5), 120) : 15
         let binding = commandBinding
         let result = try await send("Page.navigate", ["url": url.absoluteString], binding: binding)
         if let errorText = result["errorText"] as? String, !errorText.isEmpty {
             throw SpaceOError.badRequest("navigation failed: \(errorText)")
         }
+        return try await finishLoading(readyState: "document.readyState", binding: binding, timeout: timeout)
+    }
+
+    /// Wait, bounded, until `readyState` evaluates to `complete`, then re-read the page's target.
+    private func finishLoading(readyState: String, binding: CommandBinding,
+                               timeout: TimeInterval) async throws -> (target: Target, load: String) {
+        let safeTimeout = timeout.isFinite ? min(max(timeout, 0.5), 120) : 15
         let ready = try await BridgeReadiness.wait(timeout: safeTimeout, interval: 0.2,
                                                  validate: { try self.requireBinding(binding) }) {
-            try await evaluate("document.readyState", binding: binding) == "complete"
+            try await evaluate(readyState, binding: binding) == "complete"
         }
         let load = ready ? "complete" : "timeout"
         let target = try await currentTarget()
@@ -1043,8 +1049,8 @@ public actor ChromiumBridge {
         return (target, load)
     }
 
-    /// Open `url` in a new tab and bind the bridge to it.
-    public func openInNewTab(_ url: URL) async throws -> Target {
+    /// Open `url` in a new tab, bind the bridge to it, and wait for it as `navigate` does.
+    public func openInNewTab(_ url: URL, timeout: TimeInterval = 15) async throws -> (target: Target, load: String) {
         guard (1...65_535).contains(port) else { throw SpaceOError.badRequest("DevTools port is invalid") }
         // Chromium expects PUT /json/new?<url>; the URL is the raw query.
         guard let endpoint = URL(string: "http://127.0.0.1:\(port)/json/new?" + (url.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? url.absoluteString)) else {
@@ -1057,7 +1063,13 @@ public actor ChromiumBridge {
               let id = object["id"] as? String else {
             throw SpaceOError.badRequest("DevTools refused to open a new tab")
         }
-        return try await attach(toTargetID: id)
+        try await attach(toTargetID: id)
+        let binding = commandBinding
+        // The tab starts on an empty about:blank document that is already `complete`. One script
+        // reads both values, so the page cannot change between them.
+        let readyState = url.absoluteString.lowercased() == "about:blank" ? "document.readyState"
+            : #"document.URL === "about:blank" ? "blank" : document.readyState"#
+        return try await finishLoading(readyState: readyState, binding: binding, timeout: timeout)
     }
 
     // MARK: - Reading
