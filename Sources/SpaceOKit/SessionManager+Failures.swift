@@ -52,14 +52,13 @@ extension SessionManager {
     /// timing only — the same fields `session.list` shows every client, never app or window
     /// content. Bounded like the pool itself.
     func poolHolders(now: Date = Date()) -> [PoolHolder] {
-        let grace = reclamationPolicy.gracePeriod
         return sessions.values
             .sorted { $0.createdAt < $1.createdAt }
             .prefix(64)
             .map { session in
                 let controller = session.controllerSnapshot()
-                let reclaimIn = controller?.abandonedAt.map {
-                    max(0, $0.addingTimeInterval(grace).timeIntervalSince(now))
+                let reclaimIn = controller?.reclaimableAt.map {
+                    max(0, $0.timeIntervalSince(now))
                 }
                 return PoolHolder(
                     session: session.id,
@@ -75,10 +74,9 @@ extension SessionManager {
     /// When the earliest abandoned session's tile is freed by the janitor, if any is abandoned.
     /// A live owner's session has no known release time, so a pool of those reports nil.
     func capacityRetryAfter(now: Date = Date()) -> Double? {
-        let grace = reclamationPolicy.gracePeriod
         return sessions.values
-            .compactMap { $0.controllerSnapshot()?.abandonedAt }
-            .map { max(0, $0.addingTimeInterval(grace).timeIntervalSince(now)) }
+            .compactMap { $0.controllerSnapshot()?.reclaimableAt }
+            .map { max(0, $0.timeIntervalSince(now)) }
             .min()
     }
 
@@ -117,9 +115,8 @@ extension SessionManager {
             var state: String
             if session.teardownPending {
                 state = "being destroyed"
-            } else if let abandonedAt = controller?.abandonedAt {
-                let due = abandonedAt.addingTimeInterval(reclamationPolicy.gracePeriod)
-                    .timeIntervalSince(reclamationPolicy.now())
+            } else if let reclaimableAt = controller?.reclaimableAt {
+                let due = reclaimableAt.timeIntervalSince(reclamationPolicy.now())
                 state = due > 0
                     ? "abandoned (reclaimed in \(SpaceOError.wholeSeconds(due)) s)"
                     : "abandoned (reclamation due)"

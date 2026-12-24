@@ -219,6 +219,40 @@ final class ErrorGuidanceTests: XCTestCase {
         XCTAssertFalse(encoded.contains("apps") || encoded.contains("windows"), encoded)
     }
 
+    func testReclaimTimesUseTheSessionsOwnGraceNotTheDaemonDefault() async throws {
+        let clock = Clock()
+        var budget = ResourceBudget.default
+        budget.maximumSessions = 1
+        let manager = makeManager(displayID: 97_011, budget: budget, clock: clock)
+        addTeardownBlock { _ = try? await manager.destroyAll(quitApps: false) }
+        var request = TestController.createRequest(session: "research")
+        request.orphanGraceSeconds = 120
+        let first = await manager.handle(request)
+        XCTAssertTrue(first.ok, first.error ?? "")
+
+        // Abandoned at t+10. The default grace 5 ended at t+15; the session's own ends at t+130.
+        clock.advance(30)
+        let refused = await create(manager, name: nil, owner: "second", lease: UUID())
+        XCTAssertEqual(refused.errorCode, "resource_limit")
+        XCTAssertEqual(refused.retryAfterSeconds, 100)
+        XCTAssertEqual(refused.holders?.first?.abandoned, true)
+        XCTAssertEqual(refused.holders?.first?.reclaimableInSeconds, 100)
+        XCTAssertTrue(refused.error?.contains("retry in 100 s") == true, refused.error ?? "")
+        let taken = await create(manager, name: "research", owner: "second", lease: UUID())
+        XCTAssertTrue(taken.error?.contains("already exists: abandoned (reclaimed in 100 s)") == true,
+                      taken.error ?? "")
+
+        // Past the session's own grace, with no janitor pass yet: due now.
+        clock.advance(101)
+        let due = await create(manager, name: nil, owner: "second", lease: UUID())
+        XCTAssertEqual(due.errorCode, "resource_limit")
+        XCTAssertEqual(due.retryAfterSeconds, 0)
+        XCTAssertEqual(due.holders?.first?.reclaimableInSeconds, 0)
+        let takenDue = await create(manager, name: "research", owner: "second", lease: UUID())
+        XCTAssertTrue(takenDue.error?.contains("already exists: abandoned (reclamation due)") == true,
+                      takenDue.error ?? "")
+    }
+
     // MARK: - 4. Recovery hints are bound on the thrown-error path
 
     func testThrownStaleSnapshotRecoveryNamesTheRequestSessionAndWindow() async throws {
