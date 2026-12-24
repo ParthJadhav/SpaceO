@@ -335,6 +335,7 @@ spaceo — give each agent its own screen, and leave the user's alone.
   spaceo doctor                          check host, permissions, daemon, MCP clients, Viewer, disk
   spaceo doctor --sample-health          preview swap, pressure and ColorSync without creating a display
   spaceo doctor --probe-client-versions  also execute configured client commands with version
+  spaceo doctor --no-update-check        do not ask GitHub whether a newer release exists
   spaceo version                         print the installed version
   spaceo completions zsh|bash|fish       shell completion script, generated from the command table
   spaceo schema --json                   versioned command vocabulary, without contacting a daemon

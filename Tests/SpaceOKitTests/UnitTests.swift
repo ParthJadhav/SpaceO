@@ -1342,7 +1342,7 @@ final class UnitTests: XCTestCase {
         // allowed to exit 1 when TCC or private capabilities are missing; its JSON contract must
         // remain parseable in that case so an agent can explain the failed health check.
         let socketPath = "/tmp/so-doctor-\(UUID().uuidString.prefix(12)).sock"
-        let result = try runSpaceO(["doctor", "--json", "--socket", socketPath])
+        let result = try runSpaceO(["doctor", "--json", "--no-update-check", "--socket", socketPath])
         XCTAssertTrue(result.status == 0 || result.status == 1,
                       "doctor exited \(result.status): \(result.standardError)")
 

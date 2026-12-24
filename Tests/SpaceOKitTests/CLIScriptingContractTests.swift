@@ -501,7 +501,7 @@ final class CLIScriptingContractTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stale.path)
         try "{\"mcpServers\":{\"spaceo\":{\"command\":\"\(stale.path)\",\"args\":[\"mcp\"]}}}"
             .write(to: fixtureHome.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
-        let result = try run(["doctor", "--json", "--socket", missingSocket()])
+        let result = try run(["doctor", "--json", "--no-update-check", "--socket", missingSocket()])
         let object = try json(result.stdout)
         let clients = try XCTUnwrap(object["mcpClients"] as? [[String: Any]])
         let claude = try XCTUnwrap(clients.first { $0["client"] as? String == "claude-code" })
@@ -513,11 +513,15 @@ final class CLIScriptingContractTests: XCTestCase {
         XCTAssertEqual(clients.filter { $0["configured"] as? Bool == false }.count, 3)
         let daemon = try XCTUnwrap(object["daemon"] as? [String: Any])
         XCTAssertEqual(daemon["state"] as? String, "not_running")
+        let update = try XCTUnwrap(object["update"] as? [String: Any])
+        XCTAssertEqual(Set(update.keys), ["available", "latestVersion", "upgradeCommand", "releaseNotesURL"])
+        XCTAssertTrue(update.values.allSatisfy { $0 is NSNull }, "--no-update-check looks nothing up")
 
-        let text = try run(["doctor", "--probe-client-versions", "--socket", missingSocket()])
+        let text = try run(["doctor", "--probe-client-versions", "--no-update-check", "--socket", missingSocket()])
         XCTAssertTrue(text.stdout.contains("\nMCP clients\n"))
         XCTAssertTrue(text.stdout.contains("STALE (this CLI is \(SpaceOVersion.current))"))
         XCTAssertTrue(text.stdout.contains("cli version         : \(SpaceOVersion.current) ("))
+        XCTAssertFalse(text.stdout.contains("update available"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
     }
 
@@ -541,7 +545,7 @@ final class CLIScriptingContractTests: XCTestCase {
         XCTAssertEqual(bound, 0)
         XCTAssertEqual(Darwin.listen(listener, 16), 0)
 
-        let result = try run(["doctor", "--fix", "--json", "--socket", path])
+        let result = try run(["doctor", "--fix", "--json", "--no-update-check", "--socket", path])
         let object = try json(result.stdout)
         let daemon = try XCTUnwrap(object["daemon"] as? [String: Any])
         XCTAssertEqual(daemon["state"] as? String, "unresponsive")
@@ -563,7 +567,7 @@ final class CLIScriptingContractTests: XCTestCase {
             response.daemon = runtime
             return response
         }) { socket, recorder in
-            let result = try run(["doctor", "--json", "--socket", socket])
+            let result = try run(["doctor", "--json", "--no-update-check", "--socket", socket])
             let object = try json(result.stdout)
             let displays = try XCTUnwrap(object["displays"] as? [String: Any])
             XCTAssertEqual(displays["daemonDeferredRetirement"] as? [UInt32], [9001, 9002])
@@ -584,7 +588,7 @@ final class CLIScriptingContractTests: XCTestCase {
         try Data("{\"attempts\":[],\"pending\":false,\"failure\":\"fixture-only safety failure\"}".utf8)
             .write(to: path)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
-        let result = try run(["doctor", "--json", "--socket", missingSocket()])
+        let result = try run(["doctor", "--json", "--no-update-check", "--socket", missingSocket()])
         let object = try json(result.stdout)
         let safety = try XCTUnwrap(object["displaySafety"] as? [String: Any])
         XCTAssertEqual(safety["state"] as? String, "blocked")

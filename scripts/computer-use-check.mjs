@@ -584,7 +584,7 @@ try {
     if (cleanStart?.usage?.sessions !== 0 || cleanStart?.usage?.displays !== 0) {
       throw new Error("display-safety preflight requires an idle daemon with no sessions or displays");
     }
-    displayBaseline = userDisplayTopology(cliJSON(["doctor", "--json"]));
+    displayBaseline = userDisplayTopology(cliJSON(["doctor", "--json", "--no-update-check"]));
   }
 
   const suiteRunners = { native: nativeSuite, web: webSuite, electron: electronSuite };
@@ -607,7 +607,7 @@ try {
          idle?.usage?.sessions === 0 && idle?.usage?.displays === 0,
          idle?.message ?? JSON.stringify(idle));
 
-    const doctor = cliJSON(["doctor", "--json"]);
+    const doctor = cliJSON(["doctor", "--json", "--no-update-check"]);
     const after = userDisplayTopology(doctor);
     const topologyUnchanged = JSON.stringify(after) === JSON.stringify(displayBaseline);
     const noSpaceO = (doctor?.displays?.spaceO ?? []).length === 0;

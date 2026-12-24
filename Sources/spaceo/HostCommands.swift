@@ -297,6 +297,8 @@ func installedViewer() -> DoctorReport.ViewerInstallation? {
 }
 
 func runDoctor() -> Never {
+    // First, so its wait cannot age the host observations that `--fix` acts on.
+    let update = args.bool("no-update-check") ? nil : UpdateCheck.run()
     let preview = args.bool("sample-health") ? DisplayHostHealthReport.preview() : nil
     let capabilities = Capabilities()
     // One probe decides the daemon's state. A timeout on a socket something is listening on is a
@@ -384,6 +386,7 @@ func runDoctor() -> Never {
     report.pointerCrossings = inventory?.pointerCrossings
     report.displayAdmissionFailure = inventory == nil ? "Display inventory is unavailable or timed out" : inventory?.admissionFailure
     report.displayIdentityResidue = DisplayIdentityResidue.scan()
+    report.update = update
     let doctorOK = effectiveCanDrive && (!daemonIsRunning || daemonMatchesCLI == true)
         && !daemonUnresponsive
         && report.effectiveDisplaySafety?.allowsCreation == true && !report.hasDisplayBlocker
@@ -557,6 +560,7 @@ func doctorPayload(report: DoctorReport, ok: Bool, capabilities: Capabilities,
             "canDrive": capabilities.canDrive,
             "canCapture": capabilities.canCapture,
         ],
+        "update": UpdateCheck.payload(report.update),
         "daemon": daemonPayload,
         "displays": [
             "inventoryAvailable": report.displayInventoryAvailable,

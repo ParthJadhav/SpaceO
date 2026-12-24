@@ -192,7 +192,7 @@ is cleared so `make` uses the admitted compiler.
   test "$(uname -m)" = arm64
   bash scripts/check-swift-toolchain.sh 2>&1 | tee -a "$evidence/admission.log"
   make release
-  .build/release/spaceo doctor 2>&1 | tee "$evidence/doctor.log"
+  .build/release/spaceo doctor --no-update-check 2>&1 | tee "$evidence/doctor.log"
   SPACEO_LIVE_LOG="$evidence/live-tests.log" make test-live-full \
     2>&1 | tee "$evidence/live-command.log"
   SPACEO_TEST_REPORT="$evidence/computer-use.json" make computer-use-check-full \

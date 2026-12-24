@@ -131,6 +131,28 @@ final class DoctorReportTests: XCTestCase {
             """)
     }
 
+    func testANewerReleaseAddsOneHostLineAndChangesNothingElse() {
+        let tag = "https://github.com/ParthJadhav/SpaceO/releases/tag/v"
+        var report = Self.report(daemon: .running(Self.runtime()), matches: true)
+        let before = report.render().components(separatedBy: "\n")
+        let blockers = report.blockers
+
+        report.update = UpdateCheck(location: tag + "1.1.1", cliVersion: "1.1.1")
+        XCTAssertNotNil(report.update)
+        XCTAssertEqual(report.render().components(separatedBy: "\n"), before, "an up-to-date CLI prints nothing")
+
+        report.update = UpdateCheck(location: tag + "1.2.0", cliVersion: "1.1.1")
+        var after = report.render().components(separatedBy: "\n")
+        let index = after.firstIndex { $0.hasPrefix("  cli version") }.map { $0 + 1 } ?? 0
+        XCTAssertEqual(after.remove(at: index),
+            "  update available    : 1.2.0 — upgrade with "
+                + "`curl -fsSL https://raw.githubusercontent.com/ParthJadhav/SpaceO/main/install.sh | bash`; "
+                + "release notes: https://github.com/ParthJadhav/SpaceO/releases/tag/v1.2.0")
+        XCTAssertEqual(after, before)
+        XCTAssertEqual(report.blockers, blockers)
+        XCTAssertFalse(report.hasDisplayBlocker)
+    }
+
     func testFocusWithoutRaiseIsNeverReportedAsMissing() {
         let text = Self.report(daemon: .notRunning).render()
         XCTAssertFalse(text.contains("MISS focus-without-raise"))

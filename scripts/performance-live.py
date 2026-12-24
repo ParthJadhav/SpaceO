@@ -207,8 +207,15 @@ def main():
         child = subprocess.Popen([sampler, str(process.pid), "600", "1"], stdout=handle, stderr=errors)
         samplers.append((child, process, label))
 
+    doctor_command = [binary, "doctor", "--json"]
+    # A retained CLI from before the release lookup rejects this flag, and has no lookup to skip.
+    doctor_help = subprocess.run([binary, "doctor", "--help"], env=environment,
+                                 capture_output=True, timeout=15)
+    if b"--no-update-check" in doctor_help.stdout:
+        doctor_command.append("--no-update-check")
+
     def doctor():
-        result = subprocess.run([binary, "doctor", "--json"], env=environment,
+        result = subprocess.run(doctor_command, env=environment,
                                 capture_output=True, timeout=15)
         return json.loads(result.stdout)
 

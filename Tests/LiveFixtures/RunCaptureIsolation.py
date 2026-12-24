@@ -54,7 +54,7 @@ def cli(args, timeout=40, required=True):
 
 
 def doctor():
-    return cli(["doctor"], required=False)
+    return cli(["doctor", "--no-update-check"], required=False)
 
 
 def topology(d):

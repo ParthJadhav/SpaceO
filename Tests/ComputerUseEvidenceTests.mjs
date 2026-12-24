@@ -222,6 +222,32 @@ test("matrix refuses a daemon whose testing override differs before any display 
   }
 });
 
+test("matrix display checks never look up the latest release", () => {
+  const root = mkdtempSync(join(tmpdir(), "spaceo-matrix-test-"));
+  try {
+    const calls = join(root, "doctor-calls");
+    const inert = fakeSpaceO(root, false);
+    const binary = join(root, "fake-spaceo.mjs");
+    const idle = { ...daemonPool(false), usage: { sessions: 0, displays: 0 } };
+    writeFileSync(binary, `#!${process.execPath}
+import { appendFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+if (args[0] === 'doctor') {
+  appendFileSync(${JSON.stringify(calls)}, args.join(' ') + '\\n');
+  console.log('{"displays":{}}');
+} else if (args[0] === 'pool') console.log(${JSON.stringify(JSON.stringify(idle))});
+else await import(${JSON.stringify(inert)});
+`, { mode: 0o700 });
+    const run = spawnSync(process.execPath, [matrix, binary, "--suite=native", "--verify-display-cleanup"], {
+      encoding: "utf8", timeout: 10_000, env: quietHostEnvironment(root),
+    });
+    assert.equal(run.error, undefined);
+    assert.match(run.stdout, /PASS  \[cleanup\] the user's display topology is unchanged/);
+    assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"),
+      Array(2).fill("doctor --json --no-update-check"), "before and after the suites");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("matrix refuses to start without reserved-host opt-in", () => {
   const run = spawnSync(process.execPath, [matrix, "/usr/bin/false"], {
     encoding: "utf8", timeout: 5_000, env: { ...process.env, SPACEO_LIVE_TESTS: "0" },
