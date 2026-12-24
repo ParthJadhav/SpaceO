@@ -223,11 +223,11 @@ public final class AgentSession: @unchecked Sendable {
     /// The most recent AX walk, kept so `click --element N` can resolve an index the caller
     /// obtained from a previous `ax` call. The cache also binds that walk to the exact window,
     /// process identity, and session generation that produced it.
-    var axSnapshotCache = AXSnapshotCache()
+    private var axSnapshotCache = AXSnapshotCache()
     public var lastSnapshot: AXSnapshot? { axSnapshotCache.snapshot }
 
     /// DevTools bridges for Chromium browsers this session launched, keyed by pid.
-    var bridges: [pid_t: ChromiumBridge] = [:]
+    private var bridges: [pid_t: ChromiumBridge] = [:]
     /// Semantic renderer bridges for VS Code-family Electron apps, keyed by exact owned pid.
     private var electronEditorBridges: [pid_t: ElectronEditorBridge] = [:]
 

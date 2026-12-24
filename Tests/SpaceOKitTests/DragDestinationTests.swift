@@ -1,7 +1,23 @@
 import ApplicationServices
 import CoreGraphics
+import ObjectiveC
 import XCTest
 @testable import SpaceOKit
+
+private extension SessionWindowDriver {
+    /// Used only when the sources have no replaceable drag, so this file also builds against the
+    /// code from before the fix and can show the bug there. The real initializer always wins.
+    @_disfavoredOverload
+    init(windows: @escaping @Sendable (pid_t) -> [SpaceOKit.WindowRef],
+         userDisplayBounds: @escaping @Sendable () -> CGRect?,
+         move: @escaping @Sendable (SpaceOKit.WindowRef, CGRect) -> Void,
+         liveBounds: @escaping @Sendable (CGWindowID) -> CGRect?,
+         liveOwnerPID: @escaping @Sendable (CGWindowID) -> pid_t?,
+         drag: @escaping @Sendable (SpaceOKit.WindowRef, CGPoint, CGPoint, MouseButton, CGEventFlags, Double?) throws -> Void) {
+        self.init(windows: windows, userDisplayBounds: userDisplayBounds, move: move,
+                  liveBounds: liveBounds, liveOwnerPID: liveOwnerPID)
+    }
+}
 
 /// `drag` takes its start and its end as coordinates or as an element, in any combination.
 ///
@@ -110,6 +126,20 @@ final class DragDestinationTests: XCTestCase {
         return Fixture(manager: manager, session: session, recorder: recorder)
     }
 
+    /// Change state that only a real launch or a real accessibility walk fills in. The type is
+    /// checked first, so a renamed or retyped property fails the test instead of the process.
+    private func updateStored<Value>(_ name: String, of session: AgentSession, as type: Value.Type,
+                                     _ update: (inout Value) throws -> Void) throws {
+        let current = Mirror(reflecting: session).children.first { $0.label == name }?.value
+        _ = try XCTUnwrap(current as? Value, "AgentSession.\(name) is not a \(type)")
+        let variable = try XCTUnwrap(class_getInstanceVariable(AgentSession.self, name))
+        try withExtendedLifetime(session) {
+            let storage = Unmanaged.passUnretained(session).toOpaque()
+                .advanced(by: ivar_getOffset(variable)).assumingMemoryBound(to: Value.self)
+            try update(&storage.pointee)
+        }
+    }
+
     /// Bind a DevTools bridge to the fixture's window, which makes it a browser window.
     private func attachPage(to fixture: Fixture) async throws {
         let server = try XCTUnwrap(ChromiumBridgeTests.FakeDevTools(behavior: .body { port in
@@ -135,7 +165,10 @@ final class DragDestinationTests: XCTestCase {
             return [:]
         })
         try await bridge.attach(toTargetID: "A")
-        fixture.session.bridges[getpid()] = bridge
+        try updateStored("bridges", of: fixture.session, as: [pid_t: ChromiumBridge].self) {
+            $0[getpid()] = bridge
+        }
+        XCTAssertTrue(fixture.session.webBridge(for: getpid()) === bridge)
     }
 
     /// Stand in for the screen read that hands an agent its element indices.
@@ -148,10 +181,12 @@ final class DragDestinationTests: XCTestCase {
                    actions: ["AXPress"], depth: 1, enabled: true)
         }
         let element = AXUIElementCreateApplication(getpid())
-        try fixture.session.axSnapshotCache.store(AXSnapshot(
-            pid: identity.pid, windowID: Self.windowID, processIdentity: identity,
-            generation: fixture.session.axSnapshotCache.generation, nodes: nodes,
-            elements: [0: element, 1: element]))
+        try updateStored("axSnapshotCache", of: fixture.session, as: AXSnapshotCache.self) {
+            try $0.store(AXSnapshot(
+                pid: identity.pid, windowID: Self.windowID, processIdentity: identity,
+                generation: $0.generation, nodes: nodes, elements: [0: element, 1: element]))
+        }
+        XCTAssertEqual(fixture.session.lastSnapshot?.nodes.count, nodes.count)
     }
 
     private func drag(_ fixture: Fixture, _ configure: (inout Request) -> Void) async -> Response {
