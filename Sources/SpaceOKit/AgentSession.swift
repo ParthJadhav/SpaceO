@@ -273,9 +273,23 @@ public final class AgentSession: @unchecked Sendable {
     public let clipboard = SessionClipboard()
     /// Recent snapshots for `read_screen since:` diffs (SPAO-207).
     public let axHistory = AXSnapshotHistory()
+    /// One outstanding press: the process that received it and the parsed key, so a release sent
+    /// to another process never matches and `return` still matches `enter`.
+    private struct HeldKey: Hashable {
+        let process: ProcessIdentity
+        let keyCode: CGKeyCode
+        let flags: UInt64
+
+        init(_ combo: KeyCombo, pid: pid_t) {
+            process = ProcessIdentity.current(of: pid)
+                ?? ProcessIdentity(pid: pid, startedAtMicroseconds: 0)
+            keyCode = combo.keyCode
+            flags = combo.flags.rawValue
+        }
+    }
     /// Keys pressed with `action: down` and not yet released, with the time they went down, so
     /// the watchdog can release what a crashed agent left behind.
-    private var heldKeys: [String: (combo: KeyCombo, since: Date, pid: pid_t)] = [:]
+    private var heldKeys: [HeldKey: (name: String, combo: KeyCombo, since: Date)] = [:]
     private var pendingOperatorHandoff: OperatorHandoff?
     private var recordingMode: String?
     /// Set once the session's display failed revalidation after wake or reconfiguration.
@@ -974,33 +988,38 @@ public final class AgentSession: @unchecked Sendable {
     public static let heldKeyWatchdogSeconds: TimeInterval = 10
 
     public func noteKeyDown(_ combo: KeyCombo, name: String, pid: pid_t, at date: Date = Date()) {
-        agentInputLock.withLock { heldKeys[name] = (combo, date, pid) }
+        let key = HeldKey(combo, pid: pid)
+        agentInputLock.withLock { heldKeys[key] = (name, combo, date) }
     }
 
-    public func noteKeyUp(name: String) {
-        agentInputLock.withLock { _ = heldKeys.removeValue(forKey: name) }
+    /// Forget a press once its release went to the same process. A release sent to any other
+    /// process leaves the record, because the key is still down where it was pressed.
+    public func noteKeyUp(_ combo: KeyCombo, pid: pid_t) {
+        let key = HeldKey(combo, pid: pid)
+        agentInputLock.withLock { _ = heldKeys.removeValue(forKey: key) }
     }
 
+    /// One name per outstanding press, so a key held in two apps appears twice.
     public var heldKeyNames: [String] {
-        agentInputLock.withLock { heldKeys.keys.sorted() }
+        agentInputLock.withLock { heldKeys.values.map(\.name).sorted() }
     }
 
-    /// Release keys held longer than the watchdog allows, returning their names. Called from
-    /// every key command and from the janitor, and unconditionally (`force`) on teardown.
+    /// Release keys held longer than the watchdog allows, returning one name per press. Called
+    /// from every key command and from the janitor, and unconditionally (`force`) on teardown.
+    /// Each release goes to the process that got the press; if that has exited, there is nothing
+    /// to release and its pid may belong to a stranger, so the record is only dropped.
     @discardableResult
     public func releaseStaleHeldKeys(now: Date = Date(), force: Bool = false) -> [String] {
-        let stale: [(String, KeyCombo, pid_t)] = agentInputLock.withLock {
-            heldKeys.compactMap { name, entry in
-                force || now.timeIntervalSince(entry.since) >= Self.heldKeyWatchdogSeconds
-                    ? (name, entry.combo, entry.pid) : nil
-            }
+        let stale = agentInputLock.withLock {
+            heldKeys.filter { force || now.timeIntervalSince($0.value.since) >= Self.heldKeyWatchdogSeconds }
         }
         var released: [String] = []
-        for (name, combo, pid) in stale {
-            if (try? InputRouter.keyEvent(combo, down: false, to: pid)) != nil || force {
-                released.append(name)
+        for (key, entry) in stale {
+            if key.process.isAlive,
+               (try? InputRouter.keyEvent(entry.combo, down: false, to: key.process.pid)) != nil || force {
+                released.append(entry.name)
             }
-            agentInputLock.withLock { _ = heldKeys.removeValue(forKey: name) }
+            agentInputLock.withLock { _ = heldKeys.removeValue(forKey: key) }
         }
         return released.sorted()
     }

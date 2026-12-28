@@ -3060,7 +3060,7 @@ public actor SessionManager {
                     session.noteKeyDown(parsedCombo, name: combo.lowercased(), pid: window.pid)
                 case "up":
                     try InputRouter.keyEvent(parsedCombo, down: false, to: window.pid)
-                    session.noteKeyUp(name: combo.lowercased())
+                    session.noteKeyUp(parsedCombo, pid: window.pid)
                 default:
                     if holdMs > 0 {
                         try InputRouter.keyEvent(parsedCombo, down: true, to: window.pid)
