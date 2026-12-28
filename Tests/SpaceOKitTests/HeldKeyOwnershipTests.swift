@@ -1,13 +1,30 @@
 import CoreGraphics
-import SpaceOPrivate
 import XCTest
 @testable import SpaceOKit
+
+private extension SessionWindowDriver {
+    /// Used only when the sources have no replaceable key delivery, so this file also builds
+    /// against the code from before the fix and can show the bug there. The real initializer
+    /// always wins.
+    @_disfavoredOverload
+    init(windows: @escaping @Sendable (pid_t) -> [SpaceOKit.WindowRef],
+         userDisplayBounds: @escaping @Sendable () -> CGRect?,
+         move: @escaping @Sendable (SpaceOKit.WindowRef, CGRect) -> Void,
+         liveBounds: @escaping @Sendable (CGWindowID) -> CGRect?,
+         liveOwnerPID: @escaping @Sendable (CGWindowID) -> pid_t?,
+         prepareForKeys: @escaping @Sendable (SpaceOKit.WindowRef) throws -> Void,
+         keyEvent: @escaping @Sendable (KeyCombo, Bool, pid_t) throws -> Void) {
+        self.init(windows: windows, userDisplayBounds: userDisplayBounds, move: move,
+                  liveBounds: liveBounds, liveOwnerPID: liveOwnerPID)
+    }
+}
 
 /// A held key belongs to the app that received the press. Only a release sent to that app ends it;
 /// anything else must leave the record for the watchdog and teardown.
 ///
-/// These drive `SessionManager.handle` the way a socket client does. The two apps are idle
-/// `/bin/sleep` children: they have no windows or event loop, so nothing reaches a real app.
+/// These drive `SessionManager.handle` the way a socket client does. Key delivery is a recorder, so
+/// no input event is created or posted. The two apps are idle `/bin/sleep` children, because a held
+/// key is tied to a live process and one test needs that process to exit.
 final class HeldKeyOwnershipTests: XCTestCase {
 
     private final class DisplayBacking: StageDisplayBacking, @unchecked Sendable {
@@ -17,6 +34,20 @@ final class HeldKeyOwnershipTests: XCTestCase {
         private var attached = true
         var valid: Bool { lock.withLock { attached } }
         func invalidate() { lock.withLock { attached = false } }
+    }
+
+    private struct KeyEvent: Equatable {
+        let keyCode: CGKeyCode
+        let down: Bool
+        let pid: pid_t
+    }
+
+    /// Every key event SpaceO tried to deliver, and where.
+    private final class Recorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var recorded: [KeyEvent] = []
+        var events: [KeyEvent] { lock.withLock { recorded } }
+        func record(_ event: KeyEvent) { lock.withLock { recorded.append(event) } }
     }
 
     private struct App {
@@ -30,15 +61,13 @@ final class HeldKeyOwnershipTests: XCTestCase {
         let session: AgentSession
         let first: App
         let second: App
+        let recorder: Recorder
     }
 
     private static let watchdog = AgentSession.heldKeyWatchdogSeconds
 
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        try XCTSkipUnless(SPOCapabilityAvailable(.perPIDEvents), "per-process events are unavailable")
-        // Creating any key event deadlocks inside macOS when the process has no window server session.
-        try XCTSkipIf(CGSessionCopyCurrentDictionary() == nil, "no window server session")
+    override func setUp() {
+        super.setUp()
         ProcessOwnership.reset()
         AgentActivity.reset()
     }
@@ -75,11 +104,16 @@ final class HeldKeyOwnershipTests: XCTestCase {
                 url: URL(fileURLWithPath: "/fixture"), startedByUs: true,
                 devToolsPort: nil, temporaryProfile: nil)
         }
+        let recorder = Recorder()
         let driver = SessionWindowDriver(
             windows: { pid in windows.filter { $0.pid == pid } },
             userDisplayBounds: { nil }, move: { _, _ in },
             liveBounds: { id in windows.first { $0.windowID == id }?.frame },
-            liveOwnerPID: { id in windows.first { $0.windowID == id }?.pid })
+            liveOwnerPID: { id in windows.first { $0.windowID == id }?.pid },
+            prepareForKeys: { _ in },
+            keyEvent: { combo, down, pid in
+                recorder.record(KeyEvent(keyCode: combo.keyCode, down: down, pid: pid))
+            })
         let display = DisplayBacking()
         let stage = Stage(testingBacking: display,
                           onlineDisplayIDs: { display.valid ? [display.displayID] : [] })
@@ -95,7 +129,8 @@ final class HeldKeyOwnershipTests: XCTestCase {
         })
         let session = try await manager.create(name: "held-keys")
         addTeardownBlock { _ = try await manager.destroyAll(quitApps: false) }
-        return Fixture(manager: manager, session: session, first: first, second: second)
+        return Fixture(manager: manager, session: session, first: first, second: second,
+                       recorder: recorder)
     }
 
     @discardableResult
@@ -111,6 +146,11 @@ final class HeldKeyOwnershipTests: XCTestCase {
         return response
     }
 
+    /// `a` going down or up in `app`.
+    private func a(_ down: Bool, _ app: App) -> KeyEvent {
+        KeyEvent(keyCode: 0, down: down, pid: app.pid)
+    }
+
     // MARK: - A release sent elsewhere
 
     func testReleasingInAnotherAppKeepsTheKeyHeldForTheWatchdog() async throws {
@@ -123,6 +163,8 @@ final class HeldKeyOwnershipTests: XCTestCase {
         XCTAssertEqual(fixture.session.releaseStaleHeldKeys(), [], "not stale yet")
         XCTAssertEqual(fixture.session.releaseStaleHeldKeys(now: Date() + Self.watchdog + 1), ["a"])
         XCTAssertEqual(fixture.session.heldKeyNames, [])
+        XCTAssertEqual(fixture.recorder.events,
+                       [a(true, fixture.first), a(false, fixture.second), a(false, fixture.first)])
     }
 
     func testTeardownReleasesAKeyWhoseReleaseWentElsewhere() async throws {
@@ -137,6 +179,8 @@ final class HeldKeyOwnershipTests: XCTestCase {
         // The fake windows never leave the display, so the destroy itself reports as incomplete.
         _ = await fixture.manager.handle(destroy)
         XCTAssertEqual(fixture.session.heldKeyNames, [])
+        XCTAssertEqual(fixture.recorder.events,
+                       [a(true, fixture.first), a(false, fixture.second), a(false, fixture.first)])
     }
 
     func testTheOriginalAppCanStillReleaseItsKey() async throws {
@@ -168,10 +212,11 @@ final class HeldKeyOwnershipTests: XCTestCase {
                                     at: Date() - Self.watchdog - 1)
         // The command that finds the stale press is itself a press of the same key elsewhere.
         fixture.session.noteKeyDown(try KeyCombo.parse("a"), name: "a", pid: fixture.second.pid)
-        let response = await send("b", "tap", to: fixture.second, in: fixture)
+        let response = await send("b", "up", to: fixture.second, in: fixture)
 
         XCTAssertEqual(response.releasedHeldKeys, ["a"])
         XCTAssertEqual(fixture.session.heldKeyNames, ["a"])
+        XCTAssertEqual(fixture.recorder.events.first, a(false, fixture.first))
         await send("a", "up", to: fixture.second, in: fixture)
         XCTAssertEqual(fixture.session.heldKeyNames, [])
     }
@@ -213,5 +258,6 @@ final class HeldKeyOwnershipTests: XCTestCase {
 
         XCTAssertEqual(fixture.session.releaseStaleHeldKeys(force: true), ["b"])
         XCTAssertEqual(fixture.session.heldKeyNames, [])
+        XCTAssertEqual(fixture.recorder.events.filter { !$0.down }.map(\.pid), [fixture.second.pid])
     }
 }

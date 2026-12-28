@@ -40,6 +40,10 @@ struct SessionWindowDriver: Sendable {
     /// Posts a native drag between two window-local points. Injectable so a test can see the
     /// points a request resolved to without synthesising input.
     let drag: @Sendable (WindowRef, CGPoint, CGPoint, MouseButton, CGEventFlags, Double?) throws -> Void
+    /// Primes a window for native keys, and posts one half of a key press to a process. Injectable
+    /// so tests can press, hold and release keys without touching the real input route.
+    let prepareForKeys: @Sendable (WindowRef) throws -> Void
+    let keyEvent: @Sendable (KeyCombo, Bool, pid_t) throws -> Void
 
     /// Defaulted so a fake that does not care about ownership keeps compiling; `.live` and every
     /// ownership-sensitive test supply a real answer. `nil` reads as "unknown", and unknown is
@@ -55,6 +59,10 @@ struct SessionWindowDriver: Sendable {
         focusedWindow: @escaping @Sendable (pid_t) -> FocusedWindowObservation? = { _ in nil },
         drag: @escaping @Sendable (WindowRef, CGPoint, CGPoint, MouseButton, CGEventFlags, Double?) throws -> Void = {
             try InputRouter.drag($0, from: $1, to: $2, button: $3, modifiers: $4, duration: $5)
+        },
+        prepareForKeys: @escaping @Sendable (WindowRef) throws -> Void = { try InputRouter.prepareForInput($0) },
+        keyEvent: @escaping @Sendable (KeyCombo, Bool, pid_t) throws -> Void = {
+            try InputRouter.keyEvent($0, down: $1, to: $2)
         }
     ) {
         // Existing fake drivers remain usable; live discovery supplies checked paging below.
@@ -73,6 +81,8 @@ struct SessionWindowDriver: Sendable {
         self.liveOwnerPID = liveOwnerPID
         self.focusedWindow = focusedWindow
         self.drag = drag
+        self.prepareForKeys = prepareForKeys
+        self.keyEvent = keyEvent
     }
 
     static let live = SessionWindowDriver(
@@ -1016,7 +1026,7 @@ public final class AgentSession: @unchecked Sendable {
         var released: [String] = []
         for (key, entry) in stale {
             if key.process.isAlive,
-               (try? InputRouter.keyEvent(entry.combo, down: false, to: key.process.pid)) != nil || force {
+               (try? windowDriver.keyEvent(entry.combo, false, key.process.pid)) != nil || force {
                 released.append(entry.name)
             }
             agentInputLock.withLock { _ = heldKeys.removeValue(forKey: key) }

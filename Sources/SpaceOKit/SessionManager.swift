@@ -3053,19 +3053,19 @@ public actor SessionManager {
             } else {
                 // Same hazard as `type`, and worse: a misrouted `cmd+s` saves the wrong document.
                 targetingNote = try requireKeystrokeTarget(window, in: session, action: "press a key in")
-                try InputRouter.prepareForInput(window)
+                try session.windowDriver.prepareForKeys(window)
                 switch keyAction {
                 case "down":
-                    try InputRouter.keyEvent(parsedCombo, down: true, to: window.pid)
+                    try session.windowDriver.keyEvent(parsedCombo, true, window.pid)
                     session.noteKeyDown(parsedCombo, name: combo.lowercased(), pid: window.pid)
                 case "up":
-                    try InputRouter.keyEvent(parsedCombo, down: false, to: window.pid)
+                    try session.windowDriver.keyEvent(parsedCombo, false, window.pid)
                     session.noteKeyUp(parsedCombo, pid: window.pid)
                 default:
                     if holdMs > 0 {
-                        try InputRouter.keyEvent(parsedCombo, down: true, to: window.pid)
+                        try session.windowDriver.keyEvent(parsedCombo, true, window.pid)
                         try? await Task.sleep(nanoseconds: UInt64(holdMs) * 1_000_000)
-                        try InputRouter.keyEvent(parsedCombo, down: false, to: window.pid)
+                        try session.windowDriver.keyEvent(parsedCombo, false, window.pid)
                     } else if editorBridge == nil, NativeTextInput.isSelectAll(parsedCombo),
                               let driver = try NativeTextInput.driver(for: window),
                               try NativeTextInput.selectAll(driver) {
