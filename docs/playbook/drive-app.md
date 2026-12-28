@@ -167,8 +167,9 @@ fast sequence of keystrokes). Web targets (`wN`, `web: true`) are not observed. 
 `spaceo_clipboard_set(text)` and `spaceo_clipboard_get()` use a per-session buffer in the daemon
 (1 MiB, cleared on destroy, never persisted). `cmd+c`, `cmd+x`, `cmd+v` are brokered through that
 buffer: paste inserts via accessibility, typing, or DevTools and the receipt says
-`paste: inserted_via ...`; copy reads the selection into the buffer. The user's pasteboard is
-never read or written. Rich content and files are refused.
+`paste: inserted_via ...`; copy reads the selection into the buffer. These three are tap only:
+`action: down`/`up` or a nonzero `hold_ms` is refused with `bad_request` and nothing is sent.
+The user's pasteboard is never read or written. Rich content and files are refused.
 
 ## Error recovery
 

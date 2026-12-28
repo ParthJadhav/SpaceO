@@ -22,6 +22,9 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 - Replacing text in a web page (`spaceo type --web --replace`, or `spaceo_type` with `web` and
   `replace`) failed before typing anything. It now selects the field's contents and types over them.
+- `cmd+c`, `cmd+x` and `cmd+v` sent as a separate key-down or key-up, or with a hold, each ran a
+  complete copy, cut or paste, so a down and up pasted twice. They are now refused with
+  `bad_request` before the clipboard or the app is touched. Ordinary taps are unchanged.
 - Key presses in web pages now work for every key SpaceO accepts, including letters, digits,
   space, Page Up/Down, Home, End, forward delete and F1–F12. Clipboard shortcuts are still refused,
   including Shift-Forward Delete, which Chromium treats as Cut.
