@@ -262,6 +262,29 @@ final class ViewerClipboardTests: XCTestCase {
         XCTAssertFalse(recorder.requests.contains { $0.cmd == "clipboard.set" || $0.cmd == "key" })
     }
 
+    func testPasteStopsBeforeStagingWhenRestoreFieldsExceedTheWireLimit() {
+        assertPasteRefused(previous: String(repeating: "a", count: 1_048_576))
+    }
+
+    func testPasteStopsBeforeStagingWhenJSONEscapingExceedsTheWireLimit() {
+        assertPasteRefused(previous: String(repeating: "\"", count: 524_288))
+    }
+
+    private func assertPasteRefused(previous: String) {
+        let calls = RequestRecorder()
+        let outcome = ViewerModel.brokeredPaste(text: "secret", sessionID: "agent") { request in
+            calls.append(request)
+            var response = Response(ok: true)
+            if request.cmd == "clipboard.get" { response.value = previous }
+            return response
+        }
+        XCTAssertEqual(calls.requests.map(\.cmd), ["clipboard.get"])
+        guard case let .failed(error) = outcome else { return XCTFail("Expected paste refusal") }
+        XCTAssertTrue(error.localizedDescription.contains("restore"))
+        XCTAssertFalse(error.localizedDescription.contains("secret"))
+        XCTAssertFalse(error.localizedDescription.contains(String(previous.prefix(8))))
+    }
+
     func testAFailedRestoreIsReportedAsTextLeftInTheBroker() {
         let calls = RequestRecorder()
         let outcome = ViewerModel.brokeredPaste(text: "secret", sessionID: "agent") { request in

@@ -771,7 +771,7 @@ public enum Transport {
         clientLabelLock.withLock { clientLabel = label.map { String($0.prefix(32)) } }
     }
 
-    public static func send(_ request: Request, to path: String, timeout: TimeInterval = 60) throws -> Response {
+    private static func requestPayload(_ request: Request) throws -> Data {
         var request = request
         if request.diagnosticClient == nil {
             request.diagnosticClient = clientLabelLock.withLock { clientLabel }
@@ -780,6 +780,16 @@ public enum Transport {
         guard payload.count <= 1_048_576 else {
             throw TransportError.malformed("request exceeds the 1 MiB wire limit")
         }
+        return payload
+    }
+
+    /// Check encoding and the wire limit without opening a connection.
+    public static func validateRequest(_ request: Request) throws {
+        _ = try requestPayload(request)
+    }
+
+    public static func send(_ request: Request, to path: String, timeout: TimeInterval = 60) throws -> Response {
+        let payload = try requestPayload(request)
         let response = try sendLinePayload(
             payload,
             to: path,
