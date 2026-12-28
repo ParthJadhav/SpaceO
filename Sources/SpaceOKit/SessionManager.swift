@@ -3012,6 +3012,12 @@ public actor SessionManager {
             guard keyAction == "tap" || holdMs == 0 else {
                 throw SpaceOError.badRequest("hold_ms applies to a tap; use action down/up for an open-ended hold")
             }
+            // The broker runs a whole copy, cut or paste, so half a press or a hold of one would
+            // do the same again. Refuse before anything reads the clipboard or sends input.
+            guard ClipboardRoute.intercept(for: parsedCombo) == nil || (keyAction == "tap" && holdMs == 0) else {
+                throw SpaceOError.badRequest(
+                    "cmd+c, cmd+x and cmd+v only work as a tap; nothing was sent. Retry without action or hold_ms")
+            }
             // A crashed agent must not leave a key stuck: release anything held past the watchdog.
             let releasedHeldKeys = session.releaseStaleHeldKeys()
             let before = IsolationSnapshot.capture()
