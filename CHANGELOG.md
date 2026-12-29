@@ -20,11 +20,8 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ### Fixed
 
-<<<<<<< HEAD
 - Viewer Control now cancels a paste before sharing personal text if restoring the session
   clipboard would exceed the daemon's request limit.
-||||||| 2fb794b
-=======
 - Viewer now sends ⌘V to the window receiving keyboard input, even when another app has a
   larger window. Before the first click or keystroke, each paste checks the current front
   window. Viewer blocks paste if the target is unavailable and asks again if you switch
@@ -41,7 +38,6 @@ All notable user-visible changes are recorded here. SpaceO follows
   confirm the destination. If a paste is too long to type within three seconds, Viewer
   inserts it in one step where the field allows it, or refuses before typing anything.
   In display view, select a session before pasting.
->>>>>>> bf124f6f8bc1a976cdf856f81816cc3ca43645bf
 - Replacing text in a web page (`spaceo type --web --replace`, or `spaceo_type` with `web` and
   `replace`) failed before typing anything. It now selects the field's contents and types over them.
 - `cmd+c`, `cmd+x` and `cmd+v` sent as a separate key-down or key-up, or with a hold, each ran a

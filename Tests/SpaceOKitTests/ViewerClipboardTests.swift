@@ -850,7 +850,6 @@ final class ViewerClipboardTests: XCTestCase {
         XCTAssertFalse(recorder.requests.contains { $0.cmd == "clipboard.set" || $0.cmd == "key" })
     }
 
-<<<<<<< HEAD
     func testPasteStopsBeforeStagingWhenRestoreFieldsExceedTheWireLimit() {
         assertPasteRefused(previous: String(repeating: "a", count: 1_048_576))
     }
@@ -861,12 +860,17 @@ final class ViewerClipboardTests: XCTestCase {
 
     private func assertPasteRefused(previous: String) {
         let calls = RequestRecorder()
-        let outcome = ViewerModel.brokeredPaste(text: "secret", sessionID: "agent") { request in
-            calls.append(request)
-            var response = Response(ok: true)
-            if request.cmd == "clipboard.get" { response.value = previous }
-            return response
-        }
+        let outcome = ViewerModel.brokeredPaste(
+            text: "secret", sessionID: "agent", windowID: 41, pid: 100, transport: { request in
+                calls.append(request)
+                var response = Response(ok: true)
+                if request.cmd == "clipboard.get" {
+                    response.value = previous
+                    response.validatedPasteWindow = request.window
+                    response.validatedPastePID = request.pid
+                }
+                return response
+            }, stillInControl: { true })
         XCTAssertEqual(calls.requests.map(\.cmd), ["clipboard.get"])
         guard case let .failed(error) = outcome else { return XCTFail("Expected paste refusal") }
         XCTAssertTrue(error.localizedDescription.contains("restore"))
@@ -874,12 +878,7 @@ final class ViewerClipboardTests: XCTestCase {
         XCTAssertFalse(error.localizedDescription.contains(String(previous.prefix(8))))
     }
 
-    func testAFailedRestoreIsReportedAsTextLeftInTheBroker() {
-||||||| 2fb794b
-    func testAFailedRestoreIsReportedAsTextLeftInTheBroker() {
-=======
     func testAFailedRestoreIsReportedAsTextLeftInTheBroker() async throws {
->>>>>>> bf124f6f8bc1a976cdf856f81816cc3ca43645bf
         let calls = RequestRecorder()
         let pasteboard = PasteboardRecorder()
         pasteboard.readValue = "secret"

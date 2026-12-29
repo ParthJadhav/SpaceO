@@ -337,7 +337,11 @@ extension ViewerModel {
         }
         // A broker value can fit in the get response but exceed the smaller request limit
         // once the restore includes JSON escaping and the other request fields.
-        let restore = clipboardSet(previous)
+        // It names no window or PID, so it still works after the destination has gone.
+        var restore = Request(cmd: "clipboard.set")
+        restore.session = sessionID
+        restore.operatorScope = true
+        restore.text = previous
         do {
             try Transport.validateRequest(restore)
         } catch {
@@ -357,15 +361,6 @@ extension ViewerModel {
             pasteError = error
         }
         do {
-<<<<<<< HEAD
-||||||| 2fb794b
-            _ = try send(clipboardSet(previous))
-=======
-            var restore = Request(cmd: "clipboard.set")
-            restore.session = sessionID
-            restore.operatorScope = true
-            restore.text = previous
->>>>>>> bf124f6f8bc1a976cdf856f81816cc3ca43645bf
             _ = try send(restore)
         } catch {
             if let pasteError { return .failedAndNotRestored(paste: pasteError, restore: error) }
