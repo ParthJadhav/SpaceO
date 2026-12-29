@@ -99,6 +99,25 @@ public enum ClipboardRoute {
         }
     }
 
+    /// Whether a clipboard shortcut in a browser window acts on the page rather than the browser's
+    /// own controls.
+    ///
+    /// An explicit `web` wins. Otherwise the page is the default, unless the agent's last click
+    /// went to a browser control of this same window. Operator keys ignore that click: the Viewer
+    /// pastes for the person, who didn't make it.
+    static func targetsPage(
+        web: Bool?,
+        operatorDriven: Bool,
+        windowID: CGWindowID,
+        pid: pid_t,
+        lastPointer: PointerFocusMemory?
+    ) -> Bool {
+        if let web { return web }
+        guard !operatorDriven, let lastPointer,
+              lastPointer.windowID == windowID, lastPointer.pid == pid else { return true }
+        return lastPointer.web
+    }
+
     /// How brokered text should reach the focused control. Values match
     /// `PasteReceipt.insertedVia`.
     ///

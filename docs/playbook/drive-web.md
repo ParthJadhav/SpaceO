@@ -71,7 +71,8 @@ rather than pretending:
 
 Paste inside a page goes through the session clipboard broker (`spaceo_clipboard_set`, then
 `cmd+v` with `web: true`) and is inserted through the bridge; the receipt reports
-`inserted_via devtools`.
+`inserted_via devtools`. Without `web`, `cmd+c`, `cmd+x` and `cmd+v` act on the page unless your
+last click was on one of the browser's own controls; `web: false` always means those controls.
 
 ## Reading a page
 
