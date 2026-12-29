@@ -20,6 +20,8 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 ### Fixed
 
+- Viewer Control now cancels a paste before sharing personal text if restoring the session
+  clipboard would exceed the daemon's request limit.
 - Replacing text in a web page (`spaceo type --web --replace`, or `spaceo_type` with `web` and
   `replace`) failed before typing anything. It now selects the field's contents and types over them.
 - `cmd+c`, `cmd+x` and `cmd+v` sent as a separate key-down or key-up, or with a hold, each ran a

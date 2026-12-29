@@ -281,6 +281,15 @@ extension ViewerModel {
         } catch {
             return .failed(error)
         }
+        // A broker value can fit in the get response but exceed the smaller request limit
+        // once the restore includes JSON escaping and the other request fields.
+        let restore = clipboardSet(previous)
+        do {
+            try Transport.validateRequest(restore)
+        } catch {
+            return .failed(SpaceOError.badRequest(
+                "Paste cancelled because the session clipboard cannot be restored safely."))
+        }
         do {
             _ = try send(clipboardSet(text))
         } catch {
@@ -294,7 +303,7 @@ extension ViewerModel {
             pasteError = error
         }
         do {
-            _ = try send(clipboardSet(previous))
+            _ = try send(restore)
         } catch {
             if let pasteError { return .failedAndNotRestored(paste: pasteError, restore: error) }
             return .pastedButNotRestored(error)
