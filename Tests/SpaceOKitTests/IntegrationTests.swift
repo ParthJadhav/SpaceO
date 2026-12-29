@@ -537,6 +537,9 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(sentBeforeReturn, "0", "the form was submitted before Return")
         try await bridge.key("return")
         try await assertPage(bridge, "sent.textContent", becomes: "1:query", "Return did not submit the form once")
+        try await bridge.key("shift+return")
+        try await assertPage(bridge, "sent.textContent", becomes: "2:query",
+                             "Shift-Return did not submit the form once")
 
         try await bridge.clickElement(index: 2)
         try await bridge.type("a")
