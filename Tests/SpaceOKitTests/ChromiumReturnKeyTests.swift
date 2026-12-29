@@ -8,6 +8,9 @@ import XCTest
 /// submits and a textarea gains a line. Chrome runs headless with its home, profile and temporary
 /// files in one throwaway folder: no window, display, desktop input, pasteboard or user profile.
 /// It starts only when `CI` is set, so a plain `swift test` launches no browser on a personal Mac.
+///
+/// Each run records both halves: "before" replays the key events SpaceO used to send for Return,
+/// "after" presses it through the bridge. On GitHub Actions a missing browser fails, never skips.
 final class ChromiumReturnKeyTests: XCTestCase {
     private static let chrome = URL(
         fileURLWithPath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
@@ -17,9 +20,13 @@ final class ChromiumReturnKeyTests: XCTestCase {
             throw XCTSkip("set CI=1 to run this check in headless Chrome")
         }
         guard FileManager.default.isExecutableFile(atPath: Self.chrome.path) else {
-            throw XCTSkip("Google Chrome is not installed")
+            throw Self.unavailable("Google Chrome is not installed")
         }
-        let root = FileManager.default.temporaryDirectory
+        // `temporaryDirectory` ignores TMPDIR, which can be the only temporary folder a sandbox allows.
+        let temporary = ProcessInfo.processInfo.environment["TMPDIR"].map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+        } ?? FileManager.default.temporaryDirectory
+        let root = temporary
             .appendingPathComponent("spaceo-return-\(UUID().uuidString)", isDirectory: true)
         let profile = root.appendingPathComponent("profile", isDirectory: true)
         let home = root.appendingPathComponent("home", isDirectory: true)
@@ -52,48 +59,86 @@ final class ChromiumReturnKeyTests: XCTestCase {
         ]
         browser.environment = ProcessInfo.processInfo.environment
             .merging(["CFFIXED_USER_HOME": home.path]) { _, new in new }
+        let log = root.appendingPathComponent("chrome.log")
+        try Data().write(to: log)
         browser.standardOutput = FileHandle.nullDevice
-        browser.standardError = FileHandle.nullDevice
+        browser.standardError = try FileHandle(forWritingTo: log)
         try browser.run()
         defer { Self.stop(browser) }
 
-        let bridge = ChromiumBridge(port: try await Self.port(of: browser, profile: profile))
+        let bridge = ChromiumBridge(port: try await Self.port(of: browser, profile: profile, log: log))
         let ready = await bridge.waitUntilReady(timeout: 30)
         XCTAssertTrue(ready, "Chrome opened its DevTools port but listed no page")
-        try await bridge.attachToLaunchedTarget()
+        let target = try await bridge.attachToLaunchedTarget()
         try await Self.waitForPage(bridge)
         let version = try await bridge.evaluate("navigator.userAgent.match(/Chrome\\/\\S+/)[0]")
 
-        for combo in ["return", "shift+return"] {
-            for (field, expected) in [("q", "submits=1 lines=0 keydown=1 keypress=1"),
-                                      ("a", "submits=0 lines=1 keydown=1 keypress=1")] {
-                _ = try await bridge.evaluate("start(\(field))")
+        let old = URLSession.shared.webSocketTask(with: target.webSocketURL)
+        old.resume()
+        defer { old.cancel(with: .goingAway, reason: nil) }
+
+        for (combo, modifiers) in [("return", 0), ("shift+return", 8)] {
+            for (field, id, done) in [("form", "q", "submits=1 lines=0"),
+                                      ("textarea", "a", "submits=0 lines=1")] {
+                _ = try await bridge.evaluate("start(\(id))")
+                try await bridge.type("query")
+                try await Self.sendOldReturn(over: old, modifiers: modifiers)
+                try await Self.check("before (old key events replayed)", "\(combo) in \(field)", version,
+                                     bridge, expected: "submits=0 lines=0 keydown=1 keypress=0")
+
+                _ = try await bridge.evaluate("start(\(id))")
                 try await bridge.type("query")
                 try await bridge.key(combo)
-                let seen = try await Self.settledResult(bridge, expected: expected)
-                // Kept in the test log as the measured result, on a pass as well as a failure.
-                print("Return check (real ChromiumBridge, headless \(version)): "
-                      + "\(combo) in \(field == "q" ? "form" : "textarea"): \(seen)")
-                XCTAssertEqual(seen, expected, "\(combo) in \(field == "q" ? "a form" : "a textarea")")
+                try await Self.check("after (real ChromiumBridge)", "\(combo) in \(field)", version,
+                                     bridge, expected: "\(done) keydown=1 keypress=1")
             }
         }
         await bridge.detach()
     }
 
-    /// Chrome writes the port it bound to its profile. A sandbox can stop Chrome from starting,
-    /// which says nothing about Return, so that skips with the exit status.
-    private static func port(of browser: Process, profile: URL) async throws -> Int {
+    /// What SpaceO sent for Return before the fix: a `rawKeyDown` with no text, then `keyUp`.
+    private static func sendOldReturn(over socket: URLSessionWebSocketTask, modifiers: Int) async throws {
+        for (id, type) in ["rawKeyDown", "keyUp"].enumerated() {
+            try await socket.send(.string("""
+            {"id":\(id + 1),"method":"Input.dispatchKeyEvent","params":{"type":"\(type)","key":"Enter",\
+            "code":"Enter","windowsVirtualKeyCode":13,"nativeVirtualKeyCode":36,"modifiers":\(modifiers)}}
+            """))
+        }
+    }
+
+    /// Prints the measured result, on a pass as well as a failure, so the test log keeps it.
+    private static func check(_ route: String, _ step: String, _ version: String,
+                              _ bridge: ChromiumBridge, expected: String) async throws {
+        let seen = try await settledResult(bridge, expected: expected)
+        print("Return check, \(route), headless \(version): \(step): \(seen)")
+        XCTAssertEqual(seen, expected, "\(route): \(step)")
+    }
+
+    /// A local sandbox can stop Chrome from starting, which says nothing about Return, so that
+    /// skips. The hosted runner has Chrome, so there a skip would hide that nothing was checked.
+    private static func unavailable(_ reason: String) -> Error {
+        ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+            ? SpaceOError.unsupportedTarget(reason) : XCTSkip(reason)
+    }
+
+    /// Chrome writes the port it bound to its profile.
+    private static func port(of browser: Process, profile: URL, log: URL) async throws -> Int {
         let file = profile.appendingPathComponent("DevToolsActivePort")
         let deadline = Date().addingTimeInterval(60)
         while Date() < deadline {
             if let line = try? String(contentsOf: file, encoding: .utf8).split(separator: "\n").first,
                let port = Int(line) { return port }
             guard browser.isRunning else {
-                throw XCTSkip("Chrome could not start here (exit \(browser.terminationStatus))")
+                throw unavailable("Chrome could not start here (exit \(browser.terminationStatus)): "
+                                  + output(log))
             }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        throw XCTSkip("Chrome did not open its DevTools port within 60 seconds")
+        throw unavailable("Chrome did not open its DevTools port within 60 seconds: " + output(log))
+    }
+
+    private static func output(_ log: URL) -> String {
+        String(decoding: ((try? Data(contentsOf: log)) ?? Data()).suffix(1_500), as: UTF8.self)
     }
 
     private static func waitForPage(_ bridge: ChromiumBridge) async throws {
