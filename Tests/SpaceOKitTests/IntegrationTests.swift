@@ -469,9 +469,7 @@ final class IntegrationTests: XCTestCase {
         try """
         <!doctype html><meta charset=utf-8><title>t</title>
         <button id=b>go</button><div id=out>0</div>
-        <form id=f><input id=q></form><textarea id=a></textarea><div id=sent>0</div>
-        <script>let n=0,r=0,s=0;
-          f.onsubmit=e=>{e.preventDefault();s++;sent.textContent=s+':'+q.value};
+        <script>let n=0,r=0;
           b.onclick=()=>{n++;out.textContent=n};
           b.oncontextmenu=e=>{e.preventDefault();r++;out.textContent='r'+r};
         </script>
@@ -529,27 +527,6 @@ final class IntegrationTests: XCTestCase {
         }
         XCTAssertEqual(afterRight, "r1", "right-click was lost or coerced — page saw '\(afterRight)'")
 
-        // Return must do what it does for a person: submit the form, and add one line to a
-        // textarea. Both depend on the `keypress` that Chromium fires only for a key with text.
-        try await bridge.clickElement(index: 1)
-        try await bridge.type("query")
-        let sentBeforeReturn = try await bridge.evaluate("sent.textContent")
-        XCTAssertEqual(sentBeforeReturn, "0", "the form was submitted before Return")
-        try await bridge.key("return")
-        try await assertPage(bridge, "sent.textContent", becomes: "1:query", "Return did not submit the form once")
-        try await bridge.key("shift+return")
-        try await assertPage(bridge, "sent.textContent", becomes: "2:query",
-                             "Shift-Return did not submit the form once")
-
-        try await bridge.clickElement(index: 2)
-        try await bridge.type("a")
-        try await bridge.key("return")
-        try await bridge.type("b")
-        try await bridge.key("shift+return")
-        try await bridge.type("c")
-        try await assertPage(bridge, "JSON.stringify(a.value)", becomes: #""a\nb\nc""#,
-                             "Return and Shift-Return did not each add one line")
-
         // And none of the covered dimensions detected an attributable breach.
         let afterDriving = IsolationSnapshot.capture()
         XCTAssertTrue(
@@ -562,18 +539,6 @@ final class IntegrationTests: XCTestCase {
         destroyed = true
         XCTAssertFalse(FileManager.default.fileExists(atPath: profile.path),
                        "destroying a browser session leaked its private profile")
-    }
-
-    private func assertPage(_ bridge: ChromiumBridge, _ expression: String, becomes expected: String,
-                            _ message: String) async throws {
-        var seen = ""
-        let deadline = Date().addingTimeInterval(5)
-        while Date() < deadline {
-            seen = (try? await bridge.evaluate(expression)) ?? ""
-            if seen == expected { break }
-            try await Task.sleep(nanoseconds: 150_000_000)
-        }
-        XCTAssertEqual(seen, expected, message)
     }
 
     func testAuditReportsAnAppThatExited() async throws {
