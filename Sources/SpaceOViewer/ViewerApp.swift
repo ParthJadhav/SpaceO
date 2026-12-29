@@ -32,6 +32,7 @@ struct SpaceOViewerApp: App {
             preferencesStore: background ? nil : .shared,
             notificationPoster: background ? nil : UserNotificationBridge.shared,
             frontWindowProvider: ViewerModel.productionFrontWindow,
+            focusedWindowProvider: ViewerModel.productionFocusedWindow,
             dockBadge: background ? { _ in } : ViewerModel.productionDockBadge)
         _model = State(initialValue: model)
         ViewerPerformanceMetrics.startIfRequested(model: model)

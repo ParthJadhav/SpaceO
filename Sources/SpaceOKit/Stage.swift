@@ -308,15 +308,19 @@ public final class Stage: @unchecked Sendable {
     }
     var hasLifecycleFailure: Bool { coordinator.failureReason != nil }
     /// Global-coordinate rect of the agent's screen.
-    public var bounds: CGRect {
+    public var bounds: CGRect { readBounds(allowCached: true) }
+
+    /// Input containment needs a current observation even when routine reads can use the cache.
+    func readBounds(allowCached: Bool) -> CGRect {
         stateLock.withLock {
             guard !didInvalidate, coordinator.failureReason == nil else { return .zero }
             do {
                 cachedBounds = try coordinator.perform(timeout: 1, retaining: backing, onlyWhenIdle: true, readOnly: true) { [backing] _ in
                     backing.bounds
                 }
-            } catch is DisplayLifecycleCoordinator.QueryDeferred { /* A mutation owns the worker. */ }
-            catch { return .zero }
+            } catch is DisplayLifecycleCoordinator.QueryDeferred {
+                return allowCached ? cachedBounds : .zero
+            } catch { return .zero }
             return cachedBounds
         }
     }

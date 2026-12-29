@@ -22,6 +22,22 @@ All notable user-visible changes are recorded here. SpaceO follows
 
 - Viewer Control now cancels a paste before sharing personal text if restoring the session
   clipboard would exceed the daemon's request limit.
+- Viewer now sends ⌘V to the window receiving keyboard input, even when another app has a
+  larger window. Before the first click or keystroke, each paste checks the current front
+  window. Viewer blocks paste if the target is unavailable and asks again if you switch
+  windows during confirmation, whether by clicking or with a shortcut such as ⌘N. Paste
+  stops if the window loses focus or leaves the session, and never moves focus back.
+  An app that does not report its focused window accepts paste while it has only one window.
+  In a managed browser, paste goes to the page SpaceO is attached to when it is the one
+  showing in the window you clicked, and is refused when DevTools cannot tell.
+  Rapid pastes run in order using the text copied at each shortcut. Releasing Control
+  cancels waiting pastes and still lets Viewer restore the session clipboard.
+  A newly launched app accepts paste once the session refreshes, without another click.
+  The six-second confirmation window starts at the first shortcut. Viewer keeps your
+  text out of the agent’s clipboard and blocks paste on older daemons that cannot
+  confirm the destination. If a paste is too long to type within three seconds, Viewer
+  inserts it in one step where the field allows it, or refuses before typing anything.
+  In display view, select a session before pasting.
 - Replacing text in a web page (`spaceo type --web --replace`, or `spaceo_type` with `web` and
   `replace`) failed before typing anything. It now selects the field's contents and types over them.
 - `cmd+c`, `cmd+x` and `cmd+v` sent as a separate key-down or key-up, or with a hold, each ran a

@@ -232,6 +232,7 @@ final class ViewerModel {
     /// it puts a modal panel on the machine running the suite.
     typealias PermissionPrompt = @MainActor (PermissionState) -> Void
     typealias FrontWindowProvider = @MainActor (_ displayBounds: CGRect) -> WindowRef?
+    typealias FocusedWindowProvider = @MainActor (_ pid: pid_t) -> WindowRef?
 
     struct StreamTarget: Equatable, Sendable {
         let display: DisplayEntry
@@ -370,9 +371,17 @@ final class ViewerModel {
     /// model-owned slot, so the Health list, the sidebar, the toolbar and the Session menu all
     /// reach the same dialog.
     private(set) var pendingConfirmation: ViewerHealthAction?
+    @ObservationIgnored private var hasPinnedKeyTarget = false
     /// Where keystrokes go while Control is on ("Safari — Sign in"). Nil without Control.
     /// Written by `resolveKeyDestination` and `keyTargetChanged` only.
-    var keyDestination: ViewerKeyDestination?
+    var keyDestination: ViewerKeyDestination? {
+        didSet {
+            guard interactionEnabled, let pending = pendingPasteConfirmation,
+                  !pending.matches(keyDestination) else { return }
+            pendingPasteConfirmation = nil
+            note = InputNote(text: "Paste cancelled. The keyboard destination changed.", isWarning: true)
+        }
+    }
     /// Set when the daemon answering is a different instance from the one this Viewer saw
     /// before: every session the person was looking at ended with the old process.
     private(set) var daemonRestarted = false
@@ -420,6 +429,7 @@ final class ViewerModel {
     var pendingFileDrop: PendingFileDrop?
     var pendingPasteConfirmation: PendingPaste?
     @ObservationIgnored var pasteConfirmedSessions: Set<String> = []
+    @ObservationIgnored var lastPasteBySession: [String: Task<Void, Never>] = [:]
     /// SPAO-217. Mirrors the mini monitor panel so the Window menu label can follow it.
     var miniMonitorVisible = false
     /// SPAO-205. Walkthrough progress for this run, and whether Help asked to show it again.
@@ -492,6 +502,8 @@ final class ViewerModel {
     /// Resolves the stage's front window for the key-destination banner. Nil in tests and
     /// previews: resolving it reads the WindowServer window list.
     let frontWindowProviderForDestination: FrontWindowProvider?
+    /// The window an app says has its keyboard focus. Nil in tests and previews.
+    let focusedWindowProviderForDestination: FocusedWindowProvider?
     let appNameForDestination: (pid_t) -> String?
     /// The Dock badge seam: production sets `NSApp.dockTile.badgeLabel`; tests record.
     let setDockBadge: (String?) -> Void
@@ -926,6 +938,7 @@ final class ViewerModel {
             NSPasteboard.general.string(forType: .string)
         },
         frontWindowProvider: FrontWindowProvider? = nil,
+        focusedWindowProvider: FocusedWindowProvider? = nil,
         appNameProvider: @escaping (pid_t) -> String? = {
             NSRunningApplication(processIdentifier: $0)?.localizedName
         },
@@ -934,6 +947,7 @@ final class ViewerModel {
         self.pasteboardWriter = pasteboardWriter
         self.pasteboardReader = pasteboardReader
         self.frontWindowProviderForDestination = frontWindowProvider
+        self.focusedWindowProviderForDestination = focusedWindowProvider
         self.appNameForDestination = appNameProvider
         self.setDockBadge = dockBadge
         displays = initialDisplays
@@ -960,7 +974,16 @@ final class ViewerModel {
         }
         input.display = selected
         input.onKeyTargetChange = { [weak self] target in
-            Task { @MainActor [weak self] in self?.keyTargetChanged(target) }
+            MainActor.assumeIsolated {
+                self?.hasPinnedKeyTarget = true
+                self?.keyTargetChanged(target)
+            }
+        }
+        input.onKeyTargetCleared = { [weak self] in
+            MainActor.assumeIsolated {
+                self?.hasPinnedKeyTarget = false
+                self?.keyDestination = nil
+            }
         }
         input.keyInterceptor = { [weak self] down, keyCode, modifiers in
             guard ViewerPastePolicy.isBrokeredPaste(keyCode: keyCode, modifiers: modifiers) else {
@@ -968,9 +991,24 @@ final class ViewerModel {
             }
             // Called on the main thread by the surface; the model is main-actor bound.
             return MainActor.assumeIsolated {
-                guard let self else { return false }
-                if down { return self.requestBrokeredPaste() }
-                return self.interactionEnabled && self.selectedSession != nil
+                guard let self, self.interactionEnabled else { return false }
+                if down {
+                    let shortcutTime = Date()
+                    let sessionID = self.selectedSession?.id
+                    // Snapshot the fallback and clipboard before another event can change
+                    // them. A preceding click still takes precedence once its callback runs.
+                    let front = self.interactionDisplay.flatMap {
+                        self.frontWindowProviderForDestination?($0.bounds)
+                    }
+                    let contents = self.capturePasteContents()
+                    self.input.afterPendingInput { [weak self] in
+                        guard let self, self.selectedSession?.id == sessionID else { return }
+                        if !self.hasPinnedKeyTarget, front == nil { self.keyDestination = nil }
+                        else { self.followFocusedWindow(from: self.hasPinnedKeyTarget ? nil : front) }
+                        self.requestBrokeredPaste(now: shortcutTime, contents: contents)
+                    }
+                }
+                return true
             }
         }
         if let preferencesStore {
@@ -997,6 +1035,8 @@ final class ViewerModel {
         switch command {
         case "session.destroy", "pool.remove", "daemon.stop": 60
         case "session.create", "run": 30
+        // Viewer paste checks focus and containment before each key event.
+        case "key": 60
         default: 2
         }
     }
@@ -2150,6 +2190,12 @@ final class ViewerModel {
         // re-arm the gate for the new geometry.
         input.display = target.interactionDisplay
         input.interactionEnabled = interactionEnabled
+        // The display reset drops the clicked target. Cancel its prompt now, then resolve
+        // the front window after any old click notifications and before new input.
+        if interactionEnabled {
+            keyDestination = nil
+            input.afterPendingInput { [weak self] in self?.resolveKeyDestination() }
+        }
         tileMovedAt = Date()
         let generation = active.generation
         let session = active.session

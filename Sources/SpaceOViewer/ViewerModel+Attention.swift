@@ -169,6 +169,19 @@ extension ViewerModel {
         }
     }
 
+    /// Keys go to a process, which hands them to its own focused window. ⌘N, ⌘` or a new tab
+    /// moves that without a click, so ask the app before a paste. `front` stands in for the
+    /// clicked window until there is one. An app that does not answer keeps the known target.
+    func followFocusedWindow(from front: WindowRef?) {
+        guard let pid = front?.pid ?? keyDestination?.pid else { return }
+        if let focused = focusedWindowProviderForDestination?(pid),
+           focused.windowID != (front?.windowID ?? keyDestination?.windowID) {
+            keyTargetChanged(focused)
+        } else if let front {
+            keyTargetChanged(front)
+        }
+    }
+
     // MARK: - Sheets
 
     /// The one sheet the console shows. SwiftUI presents a single sheet per view; separate
@@ -219,6 +232,8 @@ extension ViewerModel {
     static let productionFrontWindow: FrontWindowProvider = { bounds in
         MirrorInput.frontWindow(on: bounds, excluding: MirrorInput.selfExcludedPIDs)
     }
+
+    static let productionFocusedWindow: FocusedWindowProvider = { MirrorInput.focusedWindow(of: $0) }
 
     static let productionDockBadge: (String?) -> Void = { label in
         NSApp?.dockTile.badgeLabel = label
