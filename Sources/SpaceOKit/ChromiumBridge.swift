@@ -1124,6 +1124,22 @@ public actor ChromiumBridge {
         return report.truncated ? report.text + "…" : (report.text.isEmpty ? nil : report.text)
     }
 
+    /// False when another tab covers the bound page in its window.
+    func isPageVisible(budget: DevToolsDeadline) async throws -> Bool {
+        try await evaluate("document.visibilityState", binding: commandBinding, budget: budget) == "visible"
+    }
+
+    /// Global frame of the browser window that holds the bound page.
+    func windowFrame(budget: DevToolsDeadline) async throws -> CGRect {
+        let result = try await send("Browser.getWindowForTarget", budget: budget)
+        let bounds = result["bounds"] as? [String: Any]
+        let values = ["left", "top", "width", "height"].compactMap { (bounds?[$0] as? NSNumber)?.doubleValue }
+        guard values.count == 4 else {
+            throw SpaceOError.badRequest("DevTools did not report the page's window")
+        }
+        return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
+    }
+
     /// Insert text at the page's focused element through DevTools, the paste broker's web route.
     public func insertText(_ text: String) async throws {
         guard text.utf8.count <= 1_048_576 else { throw SpaceOError.badRequest("text exceeds 1 MiB") }

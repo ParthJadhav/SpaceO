@@ -18,12 +18,23 @@ public final class SessionClipboard: @unchecked Sendable {
 
     private let lock = NSLock()
     private var text: String?
+    // A slow key request can outlive both Viewer and its restore request. Keep
+    // one bounded, single-use paste outside the agent-readable clipboard.
+    private var viewerPaste: (window: CGWindowID, pid: pid_t, text: String)?
 
     public init() {}
 
     /// Refuses text larger than `maximumBytes` and text containing NUL, which no Accessibility
     /// value setter or keystroke route can deliver faithfully.
     public func set(_ text: String) throws {
+        try Self.validate(text)
+        lock.lock()
+        defer { lock.unlock() }
+        viewerPaste = nil
+        self.text = text
+    }
+
+    private static func validate(_ text: String) throws {
         let bytes = text.utf8.count
         guard bytes <= Self.maximumBytes else {
             throw SpaceOError.badRequest(
@@ -33,9 +44,21 @@ public final class SessionClipboard: @unchecked Sendable {
         guard !text.utf8.contains(0) else {
             throw SpaceOError.badRequest("clipboard text must not contain NUL characters")
         }
-        lock.lock()
-        defer { lock.unlock() }
-        self.text = text
+    }
+
+    func stageViewerPaste(_ text: String, window: CGWindowID, pid: pid_t) throws {
+        try Self.validate(text)
+        lock.withLock { viewerPaste = (window, pid, text) }
+    }
+
+    func takeViewerPaste(window: CGWindowID, pid: pid_t) throws -> String {
+        try lock.withLock {
+            defer { viewerPaste = nil }
+            guard let paste = viewerPaste, paste.window == window, paste.pid == pid else {
+                throw SpaceOError.badRequest("No pending paste for this window.")
+            }
+            return paste.text
+        }
     }
 
     public func get() -> String? {
@@ -49,6 +72,7 @@ public final class SessionClipboard: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         text = nil
+        viewerPaste = nil
     }
 
     public var byteCount: Int {

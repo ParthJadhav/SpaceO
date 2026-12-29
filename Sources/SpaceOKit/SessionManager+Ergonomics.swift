@@ -306,6 +306,11 @@ extension SessionManager {
             let session = request.operatorScope == true
                 ? try resolve(request.session)
                 : try resolveForMutation(request.session, leaseID: request.controllerLeaseID)
+            try validatePasteDestination(request, in: session)
+            if request.operatorScope == true, let window = request.window, let pid = request.pid {
+                try session.clipboard.stageViewerPaste(text, window: window, pid: pid)
+                return .success("Staged paste for window \(window)")
+            }
             try session.clipboard.set(text)
             var response = Response.success("session clipboard holds \(text.utf8.count) byte(s); ⌘V in this session pastes it")
             response.clipboardBytes = text.utf8.count
@@ -319,6 +324,11 @@ extension SessionManager {
                 session = try resolveForRead(request.session, leaseID: request.controllerLeaseID)
             }
             var response = Response(ok: true)
+            try validatePasteDestination(request, in: session)
+            if request.operatorScope == true, let window = request.window, let pid = request.pid {
+                response.validatedPasteWindow = window
+                response.validatedPastePID = pid
+            }
             response.value = session.clipboard.get()
             response.clipboardBytes = session.clipboard.byteCount
             response.message = session.clipboard.isEmpty
@@ -974,11 +984,95 @@ extension SessionManager {
 
     // MARK: - Clipboard interception (SPAO-143)
 
+    /// Window-scoped Viewer broker requests prepare a paste. A restore is deliberately
+    /// session-only so losing the destination cannot strand the staged text. Agent pastes keep
+    /// the ordinary window and focus rules, so a sheet past the tile edge still accepts them.
+    private func validatePasteDestination(_ request: Request, in session: AgentSession) throws {
+        guard request.operatorScope == true, let id = request.window else { return }
+        guard let window = session.window(id: id),
+              request.pid == nil || request.pid == window.pid,
+              let app = session.apps.first(where: { $0.pid == window.pid }),
+              app.identity.isPrecise, ProcessIdentity.current(of: window.pid) == app.identity,
+              session.stage.isValid,
+              let tile = TileLayout.rect(in: session.stage.readBounds(allowCached: false),
+                                         capacity: session.slot.capacity, index: session.slot.index),
+              let bounds = session.windowDriver.liveBounds(id), !bounds.isEmpty,
+              WindowPlacement.isFullyInside(bounds, tile),
+              session.windowDriver.liveOwnerPID(id) == window.pid else {
+            throw SpaceOError.windowNotFound("Paste blocked because the window is unavailable or outside the session.")
+        }
+    }
+
+    /// A DevTools page is attached by PID, so prove it is the page in the window the person
+    /// chose. One page in one window needs no more evidence. A page with other tabs must be the
+    /// one showing, and a page in one of several windows must report the chosen window's frame.
+    private func requirePastePage(
+        _ bridge: ChromiumBridge, for request: Request, in session: AgentSession
+    ) async throws {
+        guard request.operatorScope == true, let id = request.window,
+              let pid = session.window(id: id)?.pid else { return }
+        func browserWindows() throws -> [CGWindowID] {
+            try session.refreshWindowsChecked().filter { $0.pid == pid }.map(\.windowID)
+        }
+        let matches: Bool
+        do {
+            let budget = try DevToolsDeadline(timeout: 3)
+            let onlyPage = try await bridge.targets(budget: budget).count == 1
+            let showing = onlyPage ? true : try await bridge.isPageVisible(budget: budget)
+            var candidates = try browserWindows()
+            if candidates.count > 1 {
+                let frame = try await bridge.windowFrame(budget: budget)
+                // Windows can open or move while DevTools answers.
+                candidates = try browserWindows().filter { session.windowDriver.liveBounds($0) == frame }
+            }
+            matches = showing && candidates == [id]
+        } catch is DevToolsDeadline.Exceeded {
+            matches = false
+        }
+        guard matches else {
+            throw SpaceOError.unsupportedTarget("Paste blocked because DevTools cannot tell which page is in this window.")
+        }
+        try validatePasteDestination(request, in: session)
+    }
+
+    nonisolated static func checkViewerPaste(
+        windowID: CGWindowID, deadline: ContinuousClock.Instant,
+        now: () -> ContinuousClock.Instant = { .now },
+        validate: () throws -> Void, focusedWindow: () -> CGWindowID?,
+        appWindows: () throws -> [CGWindowID] = { [] }
+    ) throws {
+        func requireTime() throws {
+            guard now() < deadline else {
+                throw SpaceOError.badRequest("Paste timed out. Check for partially entered text before retrying.")
+            }
+        }
+        try requireTime()
+        try validate()
+        try requireTime()
+        // Focus can move between documents while display containment is being checked.
+        let focused = focusedWindow()
+        // Some apps never report focus. As in keystrokeTargeting, that is harmless only while
+        // the target is the app's one window, so count again before every event.
+        guard try focused == windowID || (focused == nil && appWindows() == [windowID]) else {
+            throw viewerPasteFocusError(windowID, focused: focused)
+        }
+        try requireTime()
+    }
+
+    nonisolated private static func viewerPasteFocusError(
+        _ windowID: CGWindowID, focused: CGWindowID?
+    ) -> SpaceOError {
+        InputRouter.keystrokeRefusalError(
+            "Paste blocked because the target window closed or lost focus.",
+            requestedWindowID: windowID, focusedWindowID: focused)
+    }
+
     /// Handle ⌘C / ⌘X / ⌘V through the session broker instead of refusing them. Returns nil when
     /// the combo is not a clipboard shortcut. Never reads or writes `NSPasteboard.general`.
     /// `bridge` is the page to act on; nil keeps every step on the native route.
     func brokeredClipboardAction(
         _ combo: KeyCombo,
+        request: Request,
         bridge: ChromiumBridge?,
         session: AgentSession,
         window: WindowRef
@@ -986,23 +1080,64 @@ extension SessionManager {
         guard let intercept = ClipboardRoute.intercept(for: combo) else { return nil }
         switch intercept {
         case .paste:
-            guard let text = session.clipboard.get() else {
+            // Leave room for an in-flight lookup before Viewer loses Control after five
+            // seconds of failed inventory polls. Native edits have their own AX budget.
+            let deadline = ContinuousClock.now + .seconds(3)
+            try validatePasteDestination(request, in: session)
+            if let bridge { try await requirePastePage(bridge, for: request, in: session) }
+            let fromViewer = request.operatorScope == true && request.window != nil
+            // Ordinary Viewer keys go wherever the app has its focus. If ⌘N or a new tab moved
+            // that, refuse: pulling focus back would paste into a document no longer in use.
+            if fromViewer, let focused = session.windowDriver.focusedWindow(window.pid)?.windowID,
+               focused != window.windowID {
+                throw Self.viewerPasteFocusError(window.windowID, focused: focused)
+            }
+            let text: String
+            if request.operatorScope == true, request.window != nil, request.pid != nil {
+                text = try session.clipboard.takeViewerPaste(window: window.windowID, pid: window.pid)
+            } else if let contents = session.clipboard.get() {
+                text = contents
+            } else {
                 throw SpaceOError.badRequest("the session clipboard is empty; call clipboard.set (spaceo_clipboard_set) first. The user's own pasteboard is never read.")
             }
             if let bridge {
                 try await bridge.insertText(text)
                 return (PasteReceipt(insertedVia: "devtools", bytes: text.utf8.count), "pasted \(text.utf8.count) byte(s) into the page through DevTools")
             }
-            _ = try requireKeystrokeTarget(window, in: session, action: "paste into")
+            func checkDestination() throws {
+                guard fromViewer else { return }
+                try Self.checkViewerPaste(
+                    windowID: window.windowID, deadline: deadline,
+                    validate: { try validatePasteDestination(request, in: session) },
+                    focusedWindow: { AXTree.focusedWindowID(pid: window.pid) },
+                    appWindows: {
+                        let remaining = max(0.01, (deadline - .now) / .seconds(1))
+                        return try session.refreshWindowsChecked(remaining: remaining)
+                            .filter { $0.pid == window.pid }.map(\.windowID)
+                    })
+            }
+            // Both of these can move the app's focus, so a Viewer paste uses neither.
+            if !fromViewer { _ = try requireKeystrokeTarget(window, in: session, action: "paste into") }
             if text.utf8.count <= 32_000, text.count <= 8_000,
                (try? InputRouter.validateTyping(text)) != nil {
-                try InputRouter.prepareForInput(window)
-                try InputRouter.type(text, to: window.pid)
+                if !fromViewer {
+                    try InputRouter.prepareForInput(window)
+                    try InputRouter.type(text, to: window.pid)
+                } else if try !InputRouter.paste(text, to: window.pid, deadline: deadline,
+                                                 checkDestination: checkDestination) {
+                    // Typing could stop partway, so insert everything in one checked edit
+                    // or refuse before changing the document.
+                    try NativeTextInput.paste(text, driver: NativeTextInput.driver(for: window),
+                                              checkDestination: checkDestination)
+                    return (PasteReceipt(insertedVia: "accessibility", bytes: text.utf8.count),
+                            "pasted \(text.utf8.count) byte(s) into window \(window.windowID)")
+                }
                 return (PasteReceipt(insertedVia: "typing", bytes: text.utf8.count), "pasted \(text.utf8.count) byte(s) by typing into window \(window.windowID)")
             }
             if let element = AXTree.settableFocusedElement(pid: window.pid, inWindow: window.windowID) {
                 let current = try AXTree.completeText(of: element, attribute: kAXValueAttribute as String,
                                                       maximumBytes: 32_000, requireValue: true)
+                try checkDestination()
                 try InputRouter.setValue(element, current + text)
                 return (PasteReceipt(insertedVia: "accessibility", bytes: text.utf8.count, note: "appended to the focused field's value; the caret position could not be honoured"),
                         "pasted \(text.utf8.count) byte(s) by setting the focused field's value")

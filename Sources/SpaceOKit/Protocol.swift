@@ -1244,6 +1244,9 @@ public struct Response: Codable, Sendable {
     /// `ax.text`: `accessibility` or `devtools`.
     public var source: String?
     public var clipboardBytes: Int?
+    /// Only present after live validation of a Viewer clipboard.get destination.
+    public var validatedPasteWindow: CGWindowID?
+    public var validatedPastePID: Int32?
     public var events: [DaemonEvent]?
     /// Resume with sinceSeq equal to this value; events strictly after it are returned.
     public var nextSeq: UInt64?

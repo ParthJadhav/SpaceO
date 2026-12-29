@@ -269,6 +269,18 @@ enum NativeTextInput {
         try publicErrors { try performType(text, replace: replace, driver: driver) }
     }
 
+    /// Long Viewer pastes must complete in one checked edit, even at a collapsed caret.
+    /// Never fall back to a sequence of process-directed keys.
+    static func paste(_ text: String, driver: Driver?, checkDestination: () throws -> Void) throws {
+        try publicErrors {
+            guard let driver,
+                  try performType(text, replace: false, driver: driver, allowCaret: true,
+                                  beforeInsert: checkDestination) else {
+                throw SpaceOError.unsupportedTarget("This field cannot accept a long paste safely. Nothing was typed.")
+            }
+        }
+    }
+
     private static func performSelectAll(_ driver: Driver) throws -> Bool {
         guard driver.canSelect else { return try decline(driver) }
         // Unsupported pre-write reads leave the existing key route available. Once selection is
@@ -286,7 +298,10 @@ enum NativeTextInput {
         return true
     }
 
-    private static func performType(_ text: String, replace: Bool, driver: Driver) throws -> Bool {
+    private static func performType(
+        _ text: String, replace: Bool, driver: Driver, allowCaret: Bool = false,
+        beforeInsert: () throws -> Void = {}
+    ) throws -> Bool {
         guard driver.canInsert else {
             if replace { throw SpaceOError.unsupportedTarget("replace requires a focused field that supports Accessibility selected-text editing; nothing typed") }
             return try decline(driver)
@@ -303,7 +318,7 @@ enum NativeTextInput {
             guard selected.location >= 0, selected.length >= 0 else {
                 throw SpaceOError.unsupportedTarget("focused text selection is invalid; nothing typed")
             }
-            if selected.length == 0 { return try decline(driver) }
+            if selected.length == 0 && !allowCaret { return try decline(driver) }
         }
         if replace, try !performSelectAll(driver) {
             throw SpaceOError.unsupportedTarget("replace requires a confirmable select-all; nothing typed")
@@ -317,6 +332,7 @@ enum NativeTextInput {
         if !replace, before.utf8.count > maximumDocumentBytes { return try decline(driver) }
         let selected = try driver.selection()
         let expected = try expectedValue(before, selection: selected, text: text)
+        try beforeInsert()
         do {
             try driver.insert(text)
             guard try driver.value() == expected else {

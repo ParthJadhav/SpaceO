@@ -3041,7 +3041,7 @@ public actor SessionManager {
                 web: request.web, operatorDriven: operatorDriven,
                 windowID: window.windowID, pid: window.pid, lastPointer: session.lastPointerFocus)
                 ? session.webBridge(for: window.pid) : nil
-            if let brokered = try await brokeredClipboardAction(parsedCombo, bridge: clipboardBridge, session: session, window: window) {
+            if let brokered = try await brokeredClipboardAction(parsedCombo, request: request, bridge: clipboardBridge, session: session, window: window) {
                 // ⌘C / ⌘X / ⌘V go through the per-session broker (SPAO-143); the user's
                 // pasteboard is never touched on any route.
                 pasteReceipt = brokered.receipt

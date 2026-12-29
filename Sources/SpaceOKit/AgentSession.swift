@@ -2089,10 +2089,8 @@ public final class AgentSession: @unchecked Sendable {
 
         if retained.isEmpty {
             // The brokered clipboard is session content; it must not outlive the session.
-            if !clipboard.isEmpty {
-                clipboard.clear()
-                teardownClipboardCleared = true
-            }
+            if !clipboard.isEmpty { teardownClipboardCleared = true }
+            clipboard.clear()
             // Belt and braces: a completed teardown must not leave an unrepresented stale claim.
             ProcessOwnership.releaseAll(owner: id)
             for watcher in watchers.values { watcher.stop() }

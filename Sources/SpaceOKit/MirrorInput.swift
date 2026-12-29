@@ -210,6 +210,15 @@ public enum MirrorInput {
         }?.ref
     }
 
+    /// The window an application says has its keyboard focus, or nil when it will not say.
+    /// Time-limited, so an app that hangs cannot stall the Viewer. A window too new to be on
+    /// screen is still named: treating it as unknown would leave the caller on the old one.
+    public static func focusedWindow(of pid: pid_t) -> WindowRef? {
+        guard let id = AXTree.focusedWindowObservation(pid: pid)?.windowID else { return nil }
+        return onScreenCandidates().first { $0.windowID == id && $0.pid == pid }?.ref
+            ?? WindowRef(windowID: id, pid: pid, title: "", frame: .zero)
+    }
+
     // MARK: - Pointer
 
     public enum PointerPhase: Equatable, Sendable {

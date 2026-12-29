@@ -13,9 +13,10 @@ private extension SessionWindowDriver {
          move: @escaping @Sendable (SpaceOKit.WindowRef, CGRect) -> Void,
          liveBounds: @escaping @Sendable (CGWindowID) -> CGRect?,
          liveOwnerPID: @escaping @Sendable (CGWindowID) -> pid_t?,
+         focusedWindow: @escaping @Sendable (pid_t) -> FocusedWindowObservation?,
          drag: @escaping @Sendable (SpaceOKit.WindowRef, CGPoint, CGPoint, MouseButton, CGEventFlags, Double?) throws -> Void) {
         self.init(windows: windows, userDisplayBounds: userDisplayBounds, move: move,
-                  liveBounds: liveBounds, liveOwnerPID: liveOwnerPID)
+                  liveBounds: liveBounds, liveOwnerPID: liveOwnerPID, focusedWindow: focusedWindow)
     }
 }
 
@@ -52,6 +53,7 @@ final class DragDestinationTests: XCTestCase {
         private var native: [NativeDrag] = []
         private var page: [PageEvent] = []
         private var bounds: CGRect? = DragDestinationTests.windowFrame
+        private var focused: CGWindowID?
         var nativeDrags: [NativeDrag] { lock.withLock { native } }
         var pageEvents: [PageEvent] { lock.withLock { page } }
         /// The press and the release, which are what decide where a page drag starts and ends.
@@ -59,9 +61,15 @@ final class DragDestinationTests: XCTestCase {
             pageEvents.filter { ["mousePressed", "mouseReleased"].contains($0.type) }
         }
         var windowBounds: CGRect? { lock.withLock { bounds } }
+        /// The window the app says has its keyboard focus. Nil is an app that does not say.
+        var focusedWindow: CGWindowID? {
+            get { lock.withLock { focused } }
+            set { lock.withLock { focused = newValue } }
+        }
         func record(_ drag: NativeDrag) { lock.withLock { native.append(drag) } }
         func record(_ event: PageEvent) { lock.withLock { page.append(event) } }
         func loseWindowBounds() { lock.withLock { bounds = nil } }
+        func moveWindowOffStage() { lock.withLock { bounds?.origin.x = -1 } }
     }
 
     private struct Fixture {
@@ -71,6 +79,7 @@ final class DragDestinationTests: XCTestCase {
     }
 
     private static let windowID: CGWindowID = 4_242
+    private static let secondWindowID: CGWindowID = 4_243
     private static let windowFrame = CGRect(x: 100, y: 50, width: 400, height: 300)
     /// Global frames; their centres are (20,20) and (230,170) inside the window.
     private static let nativeFrames = [
@@ -92,7 +101,8 @@ final class DragDestinationTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeFixture() async throws -> Fixture {
+    private func makeFixture(coordinator: DisplayLifecycleCoordinator = .init(),
+                             secondWindowFrame: CGRect? = nil) async throws -> Fixture {
         let recorder = Recorder()
         // The test process itself, so its identity is live without launching anything.
         let identity = try XCTUnwrap(ProcessIdentity.current(of: getpid()))
@@ -102,15 +112,23 @@ final class DragDestinationTests: XCTestCase {
             devToolsPort: nil, temporaryProfile: nil)
         let window = WindowRef(windowID: Self.windowID, pid: identity.pid, title: "fixture",
                                frame: Self.windowFrame)
+        let second = secondWindowFrame.map {
+            WindowRef(windowID: Self.secondWindowID, pid: identity.pid, title: "second", frame: $0)
+        }
         let driver = SessionWindowDriver(
-            windows: { _ in [window] }, userDisplayBounds: { nil }, move: { _, _ in },
-            liveBounds: { _ in recorder.windowBounds }, liveOwnerPID: { _ in identity.pid },
+            windows: { _ in [window] + (second.map { [$0] } ?? []) }, userDisplayBounds: { nil }, move: { _, _ in },
+            liveBounds: { $0 == second?.windowID ? second?.frame : recorder.windowBounds },
+            liveOwnerPID: { _ in identity.pid },
+            focusedWindow: { _ in
+                recorder.focusedWindow.map { FocusedWindowObservation(windowID: $0, modal: false) }
+            },
             drag: { window, from, to, _, _, _ in
                 recorder.record(NativeDrag(windowID: window.windowID, from: from, to: to))
             })
         let display = DisplayBacking()
         let stage = Stage(testingBacking: display,
-                          onlineDisplayIDs: { display.valid ? [display.displayID] : [] })
+                          onlineDisplayIDs: { display.valid ? [display.displayID] : [] },
+                          coordinator: coordinator)
         let pool = DisplayPool(sessionsPerDisplay: 1, displaySize: display.bounds.size,
             stageFactory: { _, _, _, _ in stage },
             stageRetirer: { $0.invalidate(waitingForRemoval: 0) })
@@ -141,15 +159,20 @@ final class DragDestinationTests: XCTestCase {
     }
 
     /// Bind a DevTools bridge to the fixture's window, which makes it a browser window.
-    private func attachPage(to fixture: Fixture) async throws {
+    /// `pageFrame` is the browser window DevTools reports for the page.
+    private func attachPage(to fixture: Fixture, otherPages: [String] = [], visible: Bool = true,
+                            pageFrame: CGRect = DragDestinationTests.windowFrame) async throws {
         let server = try XCTUnwrap(ChromiumBridgeTests.FakeDevTools(behavior: .body { port in
-            ChromiumBridgeTests.listing([(id: "A", title: "one")], port: port)
+            ChromiumBridgeTests.listing((["A"] + otherPages).map { (id: $0, title: $0) }, port: port)
         }))
         addTeardownBlock { server.stop() }
         let recorder = fixture.recorder
         let bridge = ChromiumBridge(port: server.port, commandExecutor: { method, params in
             if method == "Runtime.evaluate" {
                 let expression = params["expression"] as? String ?? ""
+                if expression == "document.visibilityState" {
+                    return ["result": ["value": visible ? "visible" : "hidden"]]
+                }
                 let index = Self.pageCentres.indices.first {
                     expression == ChromiumObservation.center(index: $0)
                 }
@@ -157,6 +180,17 @@ final class DragDestinationTests: XCTestCase {
                     "{\"x\":\(Self.pageCentres[$0].x),\"y\":\(Self.pageCentres[$0].y)}"
                 }
                 return ["result": ["value": value ?? "missing"]]
+            }
+            if method == "Browser.getWindowForTarget" {
+                return ["windowId": 1, "bounds": [
+                    "left": Int(pageFrame.minX), "top": Int(pageFrame.minY),
+                    "width": Int(pageFrame.width), "height": Int(pageFrame.height),
+                ]]
+            }
+            if method == "Input.insertText" {
+                XCTAssertEqual(params["text"] as? String, "fixture")
+                recorder.record(PageEvent(type: method, point: .zero))
+                return [:]
             }
             XCTAssertEqual(method, "Input.dispatchMouseEvent")
             recorder.record(PageEvent(
@@ -306,5 +340,201 @@ final class DragDestinationTests: XCTestCase {
         XCTAssertEqual(fixture.recorder.pageEndpoints,
                        [press(70, 37), release(240, 310), press(12, 34), release(56, 78)])
         XCTAssertEqual(fixture.recorder.nativeDrags, [])
+    }
+}
+
+// Reuse the fake WindowServer and attached page to exercise the clipboard broker without input.
+extension DragDestinationTests {
+    func testPasteCannotUseCachedTileWhenDisplayQueryDefers() async throws {
+        let coordinator = DisplayLifecycleCoordinator()
+        let fixture = try await makeFixture(coordinator: coordinator)
+        let window = try fixture.session.resolveWindow(Self.windowID)
+        var request = Request(cmd: "clipboard.get")
+        request.session = fixture.session.id
+        request.operatorScope = true
+        request.pid = window.pid
+        request.window = window.windowID
+        let started = expectation(description: "Another operation owns the display worker")
+        let unblock = DispatchSemaphore(value: 0)
+        defer { unblock.signal() }
+        // Wait for it to start: on a busy machine a short deadline can pass first, and the
+        // coordinator then skips the operation and leaves the worker idle.
+        DispatchQueue.global().async {
+            try? coordinator.perform(timeout: 30) { _ in
+                started.fulfill()
+                unblock.wait()
+            }
+        }
+        await fulfillment(of: [started], timeout: 10)
+        let result = await fixture.manager.handle(request)
+        XCTAssertFalse(result.ok, "A cached tile cannot establish current containment")
+    }
+
+    func testAgentWebPasteUsesSelectedPageWithExplicitWindow() async throws {
+        let fixture = try await makeFixture()
+        try await attachPage(to: fixture)
+        let window = try fixture.session.resolveWindow(Self.windowID)
+        try fixture.session.clipboard.set("fixture")
+        var request = Request(cmd: "key")
+        request.window = window.windowID
+        request.web = true
+        request.session = fixture.session.id
+        request.key = "cmd+v"
+        let response = await fixture.manager.handle(request)
+        XCTAssertTrue(response.ok, response.error ?? "")
+        XCTAssertEqual(fixture.recorder.pageEvents.map(\.type), ["Input.insertText"])
+    }
+
+    func testAgentPasteAutomaticallyUsesAttachedPageWithExplicitWindow() async throws {
+        let fixture = try await makeFixture()
+        try await attachPage(to: fixture)
+        let window = try fixture.session.resolveWindow(Self.windowID)
+        try fixture.session.clipboard.set("fixture")
+        var request = Request(cmd: "key")
+        request.window = window.windowID
+        request.session = fixture.session.id
+        request.key = "cmd+v"
+        let response = await fixture.manager.handle(request)
+        XCTAssertTrue(response.ok, response.error ?? "")
+        XCTAssertEqual(fixture.recorder.pageEvents.map(\.type), ["Input.insertText"])
+    }
+
+    func testAgentPasteStillReachesAWindowThatExtendsPastItsTile() async throws {
+        let fixture = try await makeFixture()
+        try await attachPage(to: fixture)
+        fixture.recorder.moveWindowOffStage()
+        try fixture.session.clipboard.set("fixture")
+        var request = Request(cmd: "key")
+        request.window = Self.windowID
+        request.session = fixture.session.id
+        request.key = "cmd+v"
+        let response = await fixture.manager.handle(request)
+        XCTAssertTrue(response.ok, response.error ?? "")
+        XCTAssertEqual(fixture.recorder.pageEvents.map(\.type), ["Input.insertText"])
+    }
+
+    /// The requests Viewer sends for one paste, up to delivery. Stops at the first failure.
+    private func viewerPaste(_ fixture: Fixture, into window: CGWindowID) async throws -> Response {
+        try fixture.session.refreshWindowsChecked()
+        var request = Request(cmd: "clipboard.get")
+        request.session = fixture.session.id
+        request.operatorScope = true
+        request.window = window
+        request.pid = getpid()
+        var response = await fixture.manager.handle(request)
+        guard response.ok else { return response }
+        request.cmd = "clipboard.set"
+        request.text = "fixture"
+        response = await fixture.manager.handle(request)
+        guard response.ok else { return response }
+        request.cmd = "key"
+        request.text = nil
+        request.key = "cmd+v"
+        return await fixture.manager.handle(request)
+    }
+
+    func testViewerPasteReachesTheOnlyPageInTheOnlyBrowserWindow() async throws {
+        let fixture = try await makeFixture()
+        try await attachPage(to: fixture, visible: false, pageFrame: .zero)
+        let response = try await viewerPaste(fixture, into: Self.windowID)
+        XCTAssertTrue(response.ok, response.error ?? "")
+        XCTAssertEqual(response.paste?.insertedVia, "devtools")
+        XCTAssertEqual(fixture.recorder.pageEvents.map(\.type), ["Input.insertText"])
+    }
+
+    func testViewerPasteReachesOnlyTheTabShowingInTheBrowserWindow() async throws {
+        for visible in [true, false] {
+            let fixture = try await makeFixture()
+            try await attachPage(to: fixture, otherPages: ["B"], visible: visible)
+            let response = try await viewerPaste(fixture, into: Self.windowID)
+            XCTAssertEqual(response.ok, visible, response.error ?? "")
+            XCTAssertEqual(fixture.recorder.pageEvents.count, visible ? 1 : 0)
+            _ = try await fixture.manager.destroyAll(quitApps: false)
+        }
+    }
+
+    func testViewerPasteFollowsTheClickedBrowserWindow() async throws {
+        let fixture = try await makeFixture(secondWindowFrame: CGRect(x: 600, y: 50, width: 400, height: 300))
+        try await attachPage(to: fixture, otherPages: ["B"])
+        let other = try await viewerPaste(fixture, into: Self.secondWindowID)
+        XCTAssertFalse(other.ok, "The attached page is in the first window")
+        XCTAssertTrue(fixture.recorder.pageEvents.isEmpty)
+        let clicked = try await viewerPaste(fixture, into: Self.windowID)
+        XCTAssertTrue(clicked.ok, clicked.error ?? "")
+        XCTAssertEqual(fixture.recorder.pageEvents.map(\.type), ["Input.insertText"])
+    }
+
+    func testViewerPasteRefusesBrowserWindowsWithTheSameFrame() async throws {
+        let fixture = try await makeFixture(secondWindowFrame: Self.windowFrame)
+        try await attachPage(to: fixture, otherPages: ["B"])
+        let response = try await viewerPaste(fixture, into: Self.windowID)
+        XCTAssertFalse(response.ok, "Two windows match the page")
+        XCTAssertTrue(fixture.recorder.pageEvents.isEmpty)
+    }
+
+    /// The person pressed ⌘N after clicking: keys go to the second window, so text meant for
+    /// it must not land in the first, and the daemon must not pull focus back there.
+    func testViewerPasteRefusesAWindowTheAppHasMovedFocusAwayFrom() async throws {
+        for browser in [true, false] {
+            let fixture = try await makeFixture(secondWindowFrame: CGRect(x: 600, y: 50, width: 400, height: 300))
+            if browser { try await attachPage(to: fixture) }
+            fixture.recorder.focusedWindow = Self.secondWindowID
+            let moved = try await viewerPaste(fixture, into: Self.windowID)
+            XCTAssertFalse(moved.ok)
+            XCTAssertTrue(moved.error?.contains("lost focus") == true, moved.error ?? "")
+            XCTAssertTrue(fixture.recorder.pageEvents.isEmpty)
+            if browser {
+                fixture.recorder.focusedWindow = Self.windowID
+                let returned = try await viewerPaste(fixture, into: Self.windowID)
+                XCTAssertTrue(returned.ok, returned.error ?? "")
+                XCTAssertEqual(fixture.recorder.pageEvents.map(\.type), ["Input.insertText"])
+            }
+            _ = try await fixture.manager.destroyAll(quitApps: false)
+        }
+    }
+
+    func testViewerStageKeepsAgentClipboardIntactEvenWithoutRestore() async throws {
+        let fixture = try await makeFixture()
+        let window = try fixture.session.resolveWindow(Self.windowID)
+        try fixture.session.clipboard.set("original")
+        var stage = Request(cmd: "clipboard.set")
+        stage.session = fixture.session.id
+        stage.operatorScope = true
+        stage.window = window.windowID
+        stage.pid = window.pid
+        stage.text = "private"
+        let staged = await fixture.manager.handle(stage)
+        XCTAssertTrue(staged.ok, staged.error ?? "")
+
+        // A slow delivery can outlast both client requests. No restore reaches the daemon.
+        var read = Request(cmd: "clipboard.get")
+        read.session = fixture.session.id
+        read.operatorScope = true
+        let result = await fixture.manager.handle(read)
+        XCTAssertEqual(result.value, "original")
+    }
+
+    func testWindowScopedClipboardRejectsLostBoundsBeforeStaging() async throws {
+        let fixture = try await makeFixture()
+        let window = try fixture.session.resolveWindow(Self.windowID)
+        var request = Request(cmd: "clipboard.get")
+        request.session = fixture.session.id
+        request.operatorScope = true
+        request.pid = window.pid
+        request.window = window.windowID
+        let ready = await fixture.manager.handle(request)
+        XCTAssertTrue(ready.ok, ready.error ?? "")
+        let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: Wire.encoder.encode(ready)) as? [String: Any])
+        XCTAssertEqual(wire["validatedPasteWindow"] as? UInt32, window.windowID)
+        XCTAssertEqual(wire["validatedPastePID"] as? Int32, window.pid)
+        fixture.recorder.moveWindowOffStage()
+        let escaped = await fixture.manager.handle(request)
+        XCTAssertFalse(escaped.ok, "Even a partially escaped window must fail the preflight")
+        fixture.recorder.loseWindowBounds()
+        request.cmd = "clipboard.set"
+        request.text = "fixture"
+        let staged = await fixture.manager.handle(request)
+        XCTAssertFalse(staged.ok)
+        XCTAssertTrue(fixture.session.clipboard.isEmpty)
     }
 }

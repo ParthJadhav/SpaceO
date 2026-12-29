@@ -676,6 +676,71 @@ public enum InputRouter {
         }
     }
 
+    /// Text for each key event of a Viewer paste. One event carries at most 20 UTF-16 units,
+    /// the most text fields reliably accept. Returns and other control characters stay on
+    /// their own so the application still sees them as keys.
+    static func pasteChunks(for text: String) -> [String] {
+        var chunks: [String] = []
+        var canExtend = false
+        for keystroke in keystrokes(for: text) {
+            guard case .scalar(let scalar) = keystroke,
+                  scalar.properties.generalCategory != .control else {
+                if case .scalar(let control) = keystroke { chunks.append(String(control)) }
+                else { chunks.append("\n") }
+                canExtend = false
+                continue
+            }
+            if canExtend, let last = chunks.last, last.utf16.count + UTF16.width(scalar) <= 20 {
+                chunks[chunks.count - 1].unicodeScalars.append(scalar)
+            } else {
+                chunks.append(String(scalar))
+                canExtend = true
+            }
+        }
+        return chunks
+    }
+
+    /// Type a Viewer paste, proving the destination before every event. Returns false with
+    /// nothing typed when the text cannot comfortably finish before `deadline`.
+    static func paste(_ text: String, to pid: pid_t, deadline: ContinuousClock.Instant,
+                      checkDestination: () throws -> Void) throws -> Bool {
+        let source = CGEventSource(stateID: .hidSystemState)
+        return try paste(text, deadline: deadline, checkDestination: checkDestination) { chunk in
+            guard chunk != "\n" else { return try key(KeyCombo(keyCode: 36, flags: []), to: pid) }
+            var utf16 = Array(chunk.utf16)
+            guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+            else { throw SpaceOError.badRequest("could not synthesise key event") }
+            down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: &utf16)
+            up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: &utf16)
+            try postEventToPID(down, pid: pid)
+            try postEventToPID(up, pid: pid)
+            usleep(11_000)
+        }
+    }
+
+    static func paste(
+        _ text: String, deadline: ContinuousClock.Instant,
+        now: () -> ContinuousClock.Instant = { .now },
+        checkDestination: () throws -> Void, post: (String) throws -> Void
+    ) throws -> Bool {
+        let chunks = pasteChunks(for: text)
+        for (index, chunk) in chunks.enumerated() {
+            let started = now()
+            try checkDestination()
+            if index == 0, chunks.count > 1 {
+                // Each remaining event repeats this check. Keep half the time in reserve so
+                // a slower lookup later does not leave part of the text behind.
+                let checked = now()
+                let pacing = chunks.reduce(Duration.zero) { $0 + .milliseconds($1 == "\n" ? 45 : 11) }
+                let needed = (checked - started) * (chunks.count - 1) + pacing
+                guard needed * 2 <= deadline - checked else { return false }
+            }
+            try post(chunk)
+        }
+        return true
+    }
+
     public static func validateTyping(
         _ text: String,
         charactersPerSecond: Double = 90

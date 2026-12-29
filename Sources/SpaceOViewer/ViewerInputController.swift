@@ -177,6 +177,7 @@ final class ViewerInputController: @unchecked Sendable {
     var onNote: ((InputNote?) -> Void)?
     /// Called on the main queue when keystrokes start going to a different window.
     var onKeyTargetChange: ((WindowRef) -> Void)?
+    var onKeyTargetCleared: (() -> Void)?
 
     /// SPAO-160 intercept point. Runs on the main thread before a key is admitted; returning
     /// true consumes both the down and the matching up so the remote app never sees a stray
@@ -202,6 +203,7 @@ final class ViewerInputController: @unchecked Sendable {
     /// every Control or display transition, so events already on the queue are invalid before
     /// the cleanup that follows them is even scheduled.
     private let gate = InputControlGate()
+    var controlTicket: InputControlGate.Ticket? { gate.admit() }
 
     // Queue-confined.
     private var dragTarget: WindowRef?
@@ -210,11 +212,12 @@ final class ViewerInputController: @unchecked Sendable {
     private var windowDrag: MirrorInput.WindowDrag?
     private var keyTarget: WindowRef? {
         didSet {
-            // Tell the UI where keys go now, so the captured banner can name it. Only a change
-            // of window is reported; clearing the target is not a destination.
-            guard let keyTarget, keyTarget.windowID != oldValue?.windowID
-                    || keyTarget.pid != oldValue?.pid else { return }
-            DispatchQueue.main.async { [weak self] in self?.onKeyTargetChange?(keyTarget) }
+            guard keyTarget?.windowID != oldValue?.windowID
+                    || keyTarget?.pid != oldValue?.pid else { return }
+            DispatchQueue.main.async { [weak self, keyTarget] in
+                if let keyTarget { self?.onKeyTargetChange?(keyTarget) }
+                else { self?.onKeyTargetCleared?() }
+            }
         }
     }
     private var accessibilityPressHandled = false
@@ -384,6 +387,18 @@ final class ViewerInputController: @unchecked Sendable {
             self.deliverScroll(deltaX: deltaX, deltaY: deltaY, on: display,
                                viewPoint: viewPoint, viewSize: viewSize,
                                zoom: zoom, pan: pan)
+        }
+    }
+
+    /// Follow earlier clicks through both queues. Target notifications run on main in
+    /// this same order, including when the person pastes immediately after clicking.
+    func afterPendingInput(_ action: @escaping @MainActor @Sendable () -> Void) {
+        guard let ticket = gate.admit() else { return }
+        queue.async { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.gate.isCurrent(ticket) else { return }
+                action()
+            }
         }
     }
 

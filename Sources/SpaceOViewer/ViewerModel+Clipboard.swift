@@ -22,7 +22,13 @@ extension ViewerModel {
         let id = UUID()
         let sessionID: String
         let sessionTitle: String
+        let windowID: CGWindowID
+        let pid: pid_t
         let expires: Date
+
+        func matches(_ destination: ViewerKeyDestination?) -> Bool {
+            windowID == destination?.windowID && pid == destination?.pid
+        }
 
         var prompt: String {
             "Press ⌘V again to paste into \(sessionTitle)."
@@ -140,39 +146,68 @@ extension ViewerModel {
 
     // MARK: - ⌘V while Control is active
 
+    enum PasteContents {
+        case empty, tooLarge, text(String)
+    }
+
+    func capturePasteContents() -> PasteContents {
+        guard let text = pasteboardReader(), !text.isEmpty else { return .empty }
+        return text.utf8.count <= Self.maximumPasteBytes ? .text(text) : .tooLarge
+    }
+
     /// Called from the input controller's intercept. Returns true when the chord was taken.
     /// The first paste into each session asks once — inline, on the canvas; a second ⌘V is the
     /// answer — and later pastes go straight through.
     @discardableResult
-    func requestBrokeredPaste(now: Date = Date()) -> Bool {
-        guard interactionEnabled, let session = selectedSession else { return false }
-        if pasteConfirmedSessions.contains(session.id) {
-            performBrokeredPaste(into: session.id)
-        } else if let pending = pendingPasteConfirmation, pending.sessionID == session.id,
-                  now <= pending.expires {
-            confirmBrokeredPaste()
-        } else {
-            let pending = PendingPaste(
-                sessionID: session.id,
-                sessionTitle: ViewerSessionGrouping.displayTitle(session),
-                expires: now.addingTimeInterval(Self.pasteConfirmationLifetime))
-            pendingPasteConfirmation = pending
-            accessibilityAnnouncement(pending.prompt)
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(Self.pasteConfirmationLifetime * 1e9))
-                if self?.pendingPasteConfirmation?.id == pending.id {
-                    self?.pendingPasteConfirmation = nil
-                }
-            }
+    func requestBrokeredPaste(now: Date = Date(), contents: PasteContents? = nil) -> Bool {
+        guard interactionEnabled else { return false }
+        guard let session = selectedSession else {
+            pendingPasteConfirmation = nil
+            note = InputNote(text: "Paste blocked. Select a session first.", isWarning: true)
+            return true
         }
+        // Membership may have changed since the click that pinned this window.
+        guard let destination = keyDestination,
+              destination.windowID != 0, destination.pid > 0,
+              session.windowDiscoveryFailure == nil,
+              session.apps.contains(where: { $0.pid == destination.pid }),
+              session.windows.contains(where: {
+                  $0.windowID == destination.windowID && $0.pid == destination.pid && $0.onStage
+              }) else {
+            pendingPasteConfirmation = nil
+            note = InputNote(text: "Paste blocked. Click a window in this session first.", isWarning: true)
+            return true
+        }
+        if !pasteConfirmedSessions.contains(session.id) {
+            let expires = now.addingTimeInterval(Self.pasteConfirmationLifetime)
+            guard expires > Date() else {
+                pendingPasteConfirmation = nil
+                note = InputNote(text: "Paste confirmation expired. Press ⌘V again.", isWarning: true)
+                return true
+            }
+            guard let pending = pendingPasteConfirmation, pending.sessionID == session.id,
+                  pending.matches(destination), now <= pending.expires else {
+                let pending = PendingPaste(
+                    sessionID: session.id,
+                    sessionTitle: ViewerSessionGrouping.displayTitle(session),
+                    windowID: destination.windowID, pid: destination.pid,
+                    expires: expires)
+                pendingPasteConfirmation = pending
+                accessibilityAnnouncement(pending.prompt)
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(max(0, expires.timeIntervalSinceNow)))
+                    if self?.pendingPasteConfirmation?.id == pending.id {
+                        self?.pendingPasteConfirmation = nil
+                    }
+                }
+                return true
+            }
+            pendingPasteConfirmation = nil
+            pasteConfirmedSessions.insert(session.id)
+        }
+        performBrokeredPaste(contents ?? capturePasteContents(), into: session.id,
+                             windowID: destination.windowID, pid: destination.pid)
         return true
-    }
-
-    func confirmBrokeredPaste() {
-        guard let pending = pendingPasteConfirmation else { return }
-        pendingPasteConfirmation = nil
-        pasteConfirmedSessions.insert(pending.sessionID)
-        performBrokeredPaste(into: pending.sessionID)
     }
 
     func cancelBrokeredPaste() {
@@ -186,20 +221,20 @@ extension ViewerModel {
 
     /// Paste the person's text into the app they are driving, and leave nothing behind.
     ///
-    /// The session clipboard broker is readable by the agent (`clipboard_get`), and what people
-    /// paste while holding Control is disproportionately a password or a one-time code. So the
-    /// broker's previous contents are read first and put back afterwards: `clipboard.get`,
-    /// `clipboard.set` (the person's text), `key cmd+v`, `clipboard.set` (what was there). The
-    /// broker has no "clear", so an empty broker is restored as empty text. The restore runs
-    /// even when the key press fails; if the restore itself fails, the person is told the text
-    /// may still be in the session clipboard. All four are operator-scoped: the session is
-    /// paused for the person's Control, and this is the person's own input.
-    private func performBrokeredPaste(into sessionID: String) {
-        guard let text = pasteboardReader(), !text.isEmpty else {
+    /// Require live destination validation before private staging. The session-only restore
+    /// clears any unconsumed stage even if the key request failed or the window disappeared.
+    private func performBrokeredPaste(
+        _ contents: PasteContents, into sessionID: String, windowID: CGWindowID, pid: pid_t
+    ) {
+        guard let ticket = input.controlTicket else { return }
+        let text: String
+        switch contents {
+        case .text(let value):
+            text = value
+        case .empty:
             note = InputNote(text: "No text to paste.", isWarning: true)
             return
-        }
-        guard text.utf8.count <= Self.maximumPasteBytes else {
+        case .tooLarge:
             note = InputNote(
                 text: "Too large to paste (over \(Self.maximumPasteBytes / 1_024) KB).",
                 isWarning: true)
@@ -208,8 +243,16 @@ extension ViewerModel {
         let title = sessions.first { $0.id == sessionID }
             .map(ViewerSessionGrouping.displayTitle) ?? sessionID
         let transport = daemonTransport
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let outcome = Self.brokeredPaste(text: text, sessionID: sessionID, transport: transport)
+        // Capture text and destination at the shortcut, but wait for the previous
+        // restore before reading this session's shared clipboard.
+        let previous = lastPasteBySession[sessionID]
+        let input = self.input
+        lastPasteBySession[sessionID] = Task.detached(priority: .userInitiated) { [weak self] in
+            await previous?.value
+            guard input.controlTicket == ticket else { return }
+            let outcome = Self.brokeredPaste(
+                text: text, sessionID: sessionID, windowID: windowID, pid: pid,
+                transport: transport, stillInControl: { input.controlTicket == ticket })
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 switch outcome {
@@ -249,35 +292,46 @@ extension ViewerModel {
     nonisolated static func brokeredPaste(
         text: String,
         sessionID: String,
-        transport: DaemonTransport
+        windowID: CGWindowID,
+        pid: pid_t,
+        transport: DaemonTransport,
+        stillInControl: () -> Bool
     ) -> BrokeredPasteOutcome {
         func send(_ request: Request) throws -> Response {
+            // Only the session-only restore may outlive this Control period.
+            guard request.window == nil || stillInControl() else {
+                throw SpaceOError.badRequest("Paste cancelled because Control ended.")
+            }
             let response = try transport(request)
             guard response.ok else {
                 throw SpaceOError.badRequest(response.error ?? "\(request.cmd) failed")
             }
             return response
         }
-        func clipboardSet(_ value: String) -> Request {
-            var request = Request(cmd: "clipboard.set")
-            request.session = sessionID
-            request.text = value
-            request.operatorScope = true
-            return request
-        }
+        // Check the live destination before sending text, again at staging and at delivery.
+        // Restoration must still work after the window has disappeared.
         var get = Request(cmd: "clipboard.get")
         get.session = sessionID
         get.operatorScope = true
-        var press = Request(cmd: "key")
-        press.session = sessionID
+        get.window = windowID
+        get.pid = pid
+        var stage = get
+        stage.cmd = "clipboard.set"
+        stage.text = text
+        var press = get
+        press.cmd = "key"
         press.key = "cmd+v"
-        press.operatorScope = true
 
         // Without the previous contents there is nothing safe to restore to, so nothing is
         // staged: better no paste than a secret left behind or the agent's clipboard erased.
         let previous: String
         do {
-            previous = try send(get).value ?? ""
+            let response = try send(get)
+            // Older daemons accept the request but ignore both destination fields.
+            guard response.validatedPasteWindow == windowID, response.validatedPastePID == pid else {
+                throw SpaceOError.badRequest("Paste blocked. Update and restart the SpaceO daemon to verify the destination.")
+            }
+            previous = response.value ?? ""
         } catch {
             return .failed(error)
         }
@@ -291,7 +345,7 @@ extension ViewerModel {
                 "Paste cancelled because the session clipboard cannot be restored safely."))
         }
         do {
-            _ = try send(clipboardSet(text))
+            _ = try send(stage)
         } catch {
             // The set did not land; the broker still holds `previous`.
             return .failed(error)
@@ -303,6 +357,15 @@ extension ViewerModel {
             pasteError = error
         }
         do {
+<<<<<<< HEAD
+||||||| 2fb794b
+            _ = try send(clipboardSet(previous))
+=======
+            var restore = Request(cmd: "clipboard.set")
+            restore.session = sessionID
+            restore.operatorScope = true
+            restore.text = previous
+>>>>>>> bf124f6f8bc1a976cdf856f81816cc3ca43645bf
             _ = try send(restore)
         } catch {
             if let pasteError { return .failedAndNotRestored(paste: pasteError, restore: error) }
