@@ -351,9 +351,10 @@ is available for reading small text and is always reported.
   The `key` command intercepts plain ⌘C/⌘X/⌘V: copy and cut read the focused element's
   `AXSelectedText` (or the page selection through DevTools) into the buffer, cut then sends
   Delete and reports whether the selection changed; paste inserts the buffer through
-  `Input.insertText` for Chromium, by typing for native apps, or by appending to a settable
-  focused field's value as a last resort, and reports `inserted_via`. `NSPasteboard.general` is
-  never read or written on any agent route; a test greps the broker source for it. The Viewer's
+  `Input.insertText` for Chromium pages, by typing for native apps and browser controls, or by
+  appending to a settable focused field's value as a last resort, and reports `inserted_via`.
+  `NSPasteboard.general` is never read or written on any agent route; a test greps the broker
+  source for it. The Viewer's
   explicit "Copy from Session" is the one place the user's pasteboard is written, on the
   human's own click.
 - `EventBus` — daemon-wide ring of `DaemonEvent`s (4096) that `events.poll` and the streaming

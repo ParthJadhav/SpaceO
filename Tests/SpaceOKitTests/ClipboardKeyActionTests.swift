@@ -138,14 +138,47 @@ final class ClipboardKeyActionTests: XCTestCase {
     }
 
     private func keyRequest(_ fixture: Fixture, _ key: String, action: String? = nil,
-                            holdMs: Int? = nil) -> Request {
+                            holdMs: Int? = nil, web: Bool? = nil) -> Request {
         var request = Request(cmd: "key")
         request.session = fixture.session.id
         request.window = Self.windowID
         request.key = key
         request.keyAction = action
         request.holdMs = holdMs
+        request.web = web
         return request
+    }
+
+    /// Press each clipboard shortcut and require that only the browser's own controls were tried.
+    /// The test process has no focused window, so copy and cut find no selection. The staged text
+    /// is too long to type, so paste is refused as well and no real input is posted.
+    private func assertShortcutsStayNative(_ fixture: Fixture, web: Bool?, _ label: String,
+                                           file: StaticString = #filePath, line: UInt = #line) async throws {
+        let staged = String(repeating: "x", count: 32_001)
+        try fixture.session.clipboard.set(staged)
+        let before = fixture.recorder.events
+        for key in ["cmd+c", "cmd+x", "cmd+v"] {
+            let response = await fixture.manager.handle(keyRequest(fixture, key, web: web))
+            let name = "\(label) \(key)"
+            XCTAssertFalse(response.ok, name, file: file, line: line)
+            XCTAssertEqual(response.errorCode, "clipboard_refused", name, file: file, line: line)
+            XCTAssertEqual(response.paste?.insertedVia, "refused", name, file: file, line: line)
+            XCTAssertEqual(response.action?.route, "per-pid-events", name, file: file, line: line)
+            XCTAssertEqual(fixture.recorder.events, before, name, file: file, line: line)
+            XCTAssertTrue(fixture.session.clipboard.get() == staged, name, file: file, line: line)
+        }
+        try fixture.session.clipboard.set(Self.clipboardText)
+    }
+
+    private func assertPastesIntoPage(_ fixture: Fixture, _ request: Request, _ label: String,
+                                      file: StaticString = #filePath, line: UInt = #line) async {
+        let before = fixture.recorder.events
+        let response = await fixture.manager.handle(request)
+        XCTAssertTrue(response.ok, "\(label): \(response.error ?? "")", file: file, line: line)
+        XCTAssertEqual(response.paste?.insertedVia, "devtools", label, file: file, line: line)
+        XCTAssertEqual(response.action?.route, "chromium-devtools", label, file: file, line: line)
+        XCTAssertEqual(fixture.recorder.events, before + [.insertText(Self.clipboardText)],
+                       label, file: file, line: line)
     }
 
     private func assertRefused(_ response: Response, _ label: String,
@@ -204,6 +237,44 @@ final class ClipboardKeyActionTests: XCTestCase {
                 keyRequest(fixture, "cmd+v", action: form.action, holdMs: form.holdMs))
             assertRefused(response, "native cmd+v \(form.name)")
         }
+    }
+
+    // MARK: - Page or browser controls
+
+    func testWebFalseKeepsClipboardShortcutsOutOfThePage() async throws {
+        let fixture = try await makeFixture()
+        try await assertShortcutsStayNative(fixture, web: false, "no click")
+        fixture.session.notePointerFocus(windowID: Self.windowID, pid: getpid(), web: true)
+        try await assertShortcutsStayNative(fixture, web: false, "after a page click")
+    }
+
+    func testClipboardShortcutsFollowAClickOnABrowserControl() async throws {
+        let fixture = try await makeFixture()
+        fixture.session.notePointerFocus(windowID: Self.windowID, pid: getpid(), web: false)
+        try await assertShortcutsStayNative(fixture, web: nil, "after a browser click")
+
+        // The refusal is recoverable: ask for the page, or click in it.
+        await assertPastesIntoPage(fixture, keyRequest(fixture, "cmd+v", web: true), "web: true")
+        fixture.session.notePointerFocus(windowID: Self.windowID, pid: getpid(), web: true)
+        await assertPastesIntoPage(fixture, keyRequest(fixture, "cmd+v"), "after a page click")
+    }
+
+    func testThePageStaysTheDefaultWithoutAClickInThisWindow() async throws {
+        let fixture = try await makeFixture()
+        await assertPastesIntoPage(fixture, keyRequest(fixture, "cmd+v"), "no click")
+        fixture.session.notePointerFocus(windowID: Self.windowID + 1, pid: getpid(), web: false)
+        await assertPastesIntoPage(fixture, keyRequest(fixture, "cmd+v"), "another window")
+        fixture.session.notePointerFocus(windowID: Self.windowID, pid: getpid() + 1, web: false)
+        await assertPastesIntoPage(fixture, keyRequest(fixture, "cmd+v"), "another process")
+    }
+
+    /// The Viewer's Paste is the person's, so the agent's last click doesn't redirect it.
+    func testViewerPasteStillGoesToThePageAfterABrowserClick() async throws {
+        let fixture = try await makeFixture()
+        fixture.session.notePointerFocus(windowID: Self.windowID, pid: getpid(), web: false)
+        var paste = keyRequest(fixture, "cmd+v")
+        paste.operatorScope = true
+        await assertPastesIntoPage(fixture, paste, "Viewer paste")
     }
 
     // MARK: - What still works

@@ -976,15 +976,14 @@ extension SessionManager {
 
     /// Handle ⌘C / ⌘X / ⌘V through the session broker instead of refusing them. Returns nil when
     /// the combo is not a clipboard shortcut. Never reads or writes `NSPasteboard.general`.
+    /// `bridge` is the page to act on; nil keeps every step on the native route.
     func brokeredClipboardAction(
         _ combo: KeyCombo,
-        request: Request,
+        bridge: ChromiumBridge?,
         session: AgentSession,
         window: WindowRef
     ) async throws -> (receipt: PasteReceipt, message: String)? {
         guard let intercept = ClipboardRoute.intercept(for: combo) else { return nil }
-        let bridge = request.web == true || session.webBridge(for: window.pid) != nil
-            ? session.webBridge(for: window.pid) : nil
         switch intercept {
         case .paste:
             guard let text = session.clipboard.get() else {

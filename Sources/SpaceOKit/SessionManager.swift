@@ -3035,7 +3035,13 @@ public actor SessionManager {
                 hasBridge: session.webBridge(for: window.pid) != nil,
                 lastPointer: session.lastPointerFocus,
                 devToolsCanCarry: keyAction == "tap" && holdMs == 0)
-            if let brokered = try await brokeredClipboardAction(parsedCombo, request: request, session: session, window: window) {
+            // Clipboard shortcuts default to the page where other keys default to native, so they
+            // decide separately.
+            let clipboardBridge = ClipboardRoute.targetsPage(
+                web: request.web, operatorDriven: operatorDriven,
+                windowID: window.windowID, pid: window.pid, lastPointer: session.lastPointerFocus)
+                ? session.webBridge(for: window.pid) : nil
+            if let brokered = try await brokeredClipboardAction(parsedCombo, bridge: clipboardBridge, session: session, window: window) {
                 // ⌘C / ⌘X / ⌘V go through the per-session broker (SPAO-143); the user's
                 // pasteboard is never touched on any route.
                 pasteReceipt = brokered.receipt
@@ -3093,9 +3099,9 @@ public actor SessionManager {
                 response.error = brokerMessage
             }
             response.action = ActionReceipt(command: request.cmd, windowID: window.windowID,
-                route: semanticSelection ? "accessibility-text" : pasteReceipt != nil
+                route: semanticSelection ? "accessibility-text" : pasteReceipt != nil && clipboardBridge != nil
                     ? actionRoute(request, session: session, target: window)
-                    : keystrokeReceiptRoute(keyRoute, session: session, window: window),
+                    : keystrokeReceiptRoute(pasteReceipt != nil ? .native : keyRoute, session: session, window: window),
                 completion: semanticSelection ? "postcondition_verified" : "operation_completed_postcondition_not_asserted", elapsedSeconds: 0)
             response.warnings = [targetingNote, keyNote].compactMap { $0 }.nilWhenEmpty
             let now = IsolationSnapshot.capture()

@@ -25,6 +25,9 @@ All notable user-visible changes are recorded here. SpaceO follows
 - `cmd+c`, `cmd+x` and `cmd+v` sent as a separate key-down or key-up, or with a hold, each ran a
   complete copy, cut or paste, so a down and up pasted twice. They are now refused with
   `bad_request` before the clipboard or the app is touched. Ordinary taps are unchanged.
+- In a SpaceO browser, `cmd+c`, `cmd+x` and `cmd+v` always acted on the page, so a cut meant for
+  the address bar could delete the page's selected text. They now act on the browser's own controls
+  with `web: false` or after a click on one. The page is still the default when there was no click.
 - A key held down in one app was forgotten when its key-up went to another app, so SpaceO never
   released it. Held keys are now tracked per app until that app gets the key-up, 10 seconds pass or
   the session ends. The same key can be held in two apps, and `enter` and `return` count as one key.
