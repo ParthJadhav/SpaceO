@@ -706,6 +706,11 @@ final class ChromiumBridgeTests: XCTestCase {
 
     func testCancelledKeyStillReleasesItsKey() async throws {
         try await checkCancelledGesture({ try await $0.key("enter") },
+                                        expected: ["keyDown", "keyUp"])
+    }
+
+    func testCancelledNonPrintingKeyStillReleasesItsKey() async throws {
+        try await checkCancelledGesture({ try await $0.key("escape") },
                                         expected: ["rawKeyDown", "keyUp"])
     }
 
@@ -820,13 +825,30 @@ final class ChromiumBridgeTests: XCTestCase {
 
     func testEditingAndArrowKeysKeepTheirEvents() async throws {
         let keys: [(name: String, windows: Int, native: Int, dom: String)] = [
-            ("return", 13, 36, "Enter"), ("tab", 9, 48, "Tab"), ("delete", 8, 51, "Backspace"),
+            ("tab", 9, 48, "Tab"), ("delete", 8, 51, "Backspace"),
             ("escape", 27, 53, "Escape"), ("left", 37, 123, "ArrowLeft"),
             ("right", 39, 124, "ArrowRight"), ("down", 40, 125, "ArrowDown"), ("up", 38, 126, "ArrowUp"),
         ]
         for key in keys {
             try await assertKey(key.name, windows: key.windows, native: key.native,
                                 key: key.dom, code: key.dom)
+        }
+    }
+
+    /// Without the `\r`, Chromium fires no `keypress`: forms don't submit and textareas gain no line.
+    func testReturnReachesThePageAsACharacter() async throws {
+        for name in ["return", "enter"] {
+            try await assertKey(name, windows: 13, native: 36, key: "Enter", code: "Enter", text: "\r")
+        }
+        try await assertKey("shift+return", windows: 13, native: 36, key: "Enter", code: "Enter",
+                            modifiers: 8, text: "\r")
+    }
+
+    func testReturnShortcutsCarryNoText() async throws {
+        for (combo, modifiers) in [("cmd+return", 4), ("ctrl+return", 2), ("alt+return", 1),
+                                   ("cmd+shift+return", 12)] {
+            try await assertKey(combo, windows: 13, native: 36, key: "Enter", code: "Enter",
+                                modifiers: modifiers)
         }
     }
 
@@ -878,6 +900,25 @@ final class ChromiumBridgeTests: XCTestCase {
         try await bridge.type("new value")
         XCTAssertEqual(log.events, ["rawKeyDown commands=selectAll", "keyUp commands=none",
                                     "Input.insertText new value"])
+        await bridge.detach()
+    }
+
+    /// The exact sequence behind `type --web --submit`.
+    func testSubmitSendsReturnAsACharacterAfterTheText() async throws {
+        let server = try XCTUnwrap(FakeDevTools(behavior: .body { port in
+            Self.listing([(id: "A", title: "one")], port: port)
+        }))
+        defer { server.stop() }
+        let log = CommandLog()
+        let bridge = ChromiumBridge(port: server.port, commandExecutor: { method, params in
+            let text = (params["text"] as? String)?.replacingOccurrences(of: "\r", with: "<CR>") ?? "none"
+            log.append("\(params["type"] as? String ?? method) text=\(text)")
+            return [:]
+        })
+        try await bridge.attach(toTargetID: "A")
+        try await bridge.type("query")
+        try await bridge.key(KeyCombo(keyCode: 36, flags: []))
+        XCTAssertEqual(log.events, ["Input.insertText text=query", "keyDown text=<CR>", "keyUp text=none"])
         await bridge.detach()
     }
 

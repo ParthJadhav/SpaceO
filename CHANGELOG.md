@@ -40,6 +40,9 @@ All notable user-visible changes are recorded here. SpaceO follows
   In display view, select a session before pasting.
 - Replacing text in a web page (`spaceo type --web --replace`, or `spaceo_type` with `web` and
   `replace`) failed before typing anything. It now selects the field's contents and types over them.
+- Return in a web page (`spaceo key return --web`, or `spaceo type --web --submit`) reported success
+  but did not submit forms or add a line in a text area. The page now gets the full key press, for
+  Shift-Return too. Return with Command, Control or Option is unchanged.
 - `cmd+c`, `cmd+x` and `cmd+v` sent as a separate key-down or key-up, or with a hold, each ran a
   complete copy, cut or paste, so a down and up pasted twice. They are now refused with
   `bad_request` before the clipboard or the app is touched. Ordinary taps are unchanged.

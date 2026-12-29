@@ -848,7 +848,8 @@ public actor ChromiumBridge {
         let key: String
         let code: String
         let modifiers: Int
-        /// The character the page should receive, or nil for shortcuts and non-printing keys.
+        /// The character the page should receive (`\r` for Return), or nil for shortcuts and
+        /// keys that produce no character.
         let text: String?
     }
 
@@ -884,7 +885,8 @@ public actor ChromiumBridge {
             "modifiers": key.modifiers,
         ]
         var down = common
-        // Only `keyDown` with `text` makes Chromium insert a character; `rawKeyDown` does not.
+        // Only `keyDown` with `text` makes Chromium fire `keypress`, which inserting a character,
+        // submitting a form and starting a new line depend on; `rawKeyDown` does not.
         down["type"] = key.text == nil ? "rawKeyDown" : "keyDown"
         down["text"] = key.text
         // On macOS, Command-A becomes an editing command outside the page, so a synthetic key
@@ -957,12 +959,13 @@ public actor ChromiumBridge {
         let renderedKey = combo.flags.contains(.maskShift) && printable
             ? shiftedCharacters[mapped.key] ?? mapped.key.uppercased() : mapped.key
         let isShortcut = !combo.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate])
+        let character = combo.keyCode == 36 ? "\r" : printable ? renderedKey : nil
         return DevToolsKey(
             windowsVirtualKeyCode: mapped.windows,
             key: renderedKey,
             code: mapped.code,
             modifiers: modifiers,
-            text: printable && !isShortcut ? renderedKey : nil)
+            text: isShortcut ? nil : character)
     }
 
     /// Chromium's evaluation budget is shorter than the ten-second transport deadline, so a
