@@ -7,20 +7,21 @@ import XCTest
 /// The other bridge tests check which events are sent. Only a browser can show that a form then
 /// submits and a textarea gains a line. Chrome runs headless with a throwaway home and profile, and
 /// opens only the page below: no window, display, desktop input, pasteboard or user profile.
-/// It starts only when `CI` is set, so a plain `swift test` launches no browser on a personal Mac.
+/// It is not part of the safe suite: only `scripts/test.sh browser` opts in, and there an unusable
+/// browser fails, never skips. A plain `swift test` launches no browser.
 ///
 /// Each run records both halves: "before" replays the key events SpaceO used to send for Return,
-/// "after" presses it through the bridge. On GitHub Actions an unusable browser fails, never skips.
+/// "after" presses it through the bridge.
 final class ChromiumReturnKeyTests: XCTestCase {
     private static let chrome = URL(
         fileURLWithPath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
     func testReturnSubmitsAFormAndAddsALineInChrome() async throws {
-        guard ProcessInfo.processInfo.environment["CI"] != nil else {
-            throw XCTSkip("set CI=1 to run this check in headless Chrome")
+        guard ProcessInfo.processInfo.environment["SPACEO_BROWSER_TESTS"] == "1" else {
+            throw XCTSkip("the headless Chrome check runs only through scripts/test.sh browser")
         }
         guard FileManager.default.isExecutableFile(atPath: Self.chrome.path) else {
-            throw Self.unavailable("Google Chrome is not installed")
+            throw SpaceOError.unsupportedTarget("Google Chrome is not installed")
         }
         // `temporaryDirectory` ignores TMPDIR, which can be the only temporary folder a sandbox allows.
         let temporary = ProcessInfo.processInfo.environment["TMPDIR"].map {
@@ -114,13 +115,6 @@ final class ChromiumReturnKeyTests: XCTestCase {
         XCTAssertEqual(seen, expected, "\(route): \(step)")
     }
 
-    /// A local sandbox can stop Chrome from starting, which says nothing about Return, so that
-    /// skips. The hosted runner has Chrome, so there a skip would hide that nothing was checked.
-    private static func unavailable(_ reason: String) -> Error {
-        ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
-            ? SpaceOError.unsupportedTarget(reason) : XCTSkip(reason)
-    }
-
     /// Chrome writes the port it bound to its profile.
     private static func port(of browser: Process, profile: URL, log: URL) async throws -> Int {
         let file = profile.appendingPathComponent("DevToolsActivePort")
@@ -129,12 +123,13 @@ final class ChromiumReturnKeyTests: XCTestCase {
             if let line = try? String(contentsOf: file, encoding: .utf8).split(separator: "\n").first,
                let port = Int(line) { return port }
             guard browser.isRunning else {
-                throw unavailable("Chrome could not start here (exit \(browser.terminationStatus)): "
-                                  + output(log))
+                throw SpaceOError.unsupportedTarget(
+                    "Chrome could not start here (exit \(browser.terminationStatus)): " + output(log))
             }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        throw unavailable("Chrome did not open its DevTools port within 60 seconds: " + output(log))
+        throw SpaceOError.unsupportedTarget(
+            "Chrome did not open its DevTools port within 60 seconds: " + output(log))
     }
 
     private static func output(_ log: URL) -> String {
@@ -155,8 +150,9 @@ final class ChromiumReturnKeyTests: XCTestCase {
             } catch { last = "\(error)" }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        throw unavailable("Chrome's page was not usable within 60 seconds. Last result: \(last). "
-                          + "Chrome's log: " + output(log))
+        throw SpaceOError.unsupportedTarget(
+            "Chrome's page was not usable within 60 seconds. Last result: \(last). "
+                + "Chrome's log: " + output(log))
     }
 
     /// Waits for the expected state, then once more so that a second submit or line is seen too.

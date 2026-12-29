@@ -7,6 +7,7 @@ REPOSITORY_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SWIFT="${SWIFT:-swift}"
 NODE="${NODE:-node}"
 LIVE_TEST_CLASS='SpaceOKitTests.IntegrationTests'
+BROWSER_TEST_CLASS='SpaceOKitTests.ChromiumReturnKeyTests'
 
 fail() { echo "error: $*" >&2; exit 1; }
 require_command() { command -v "$1" >/dev/null 2>&1 || fail "required command is unavailable: $1"; }
@@ -22,13 +23,21 @@ run_safe() {
     python3 "$REPOSITORY_ROOT/Tests/PerformanceFixtureTests.py"
     python3 "$REPOSITORY_ROOT/Tests/PerformanceReportTests.py"
     python3 "$REPOSITORY_ROOT/scripts/check-public-privacy.py"
-    "$SWIFT" test --skip "$LIVE_TEST_CLASS" "$@"
+    "$SWIFT" test --skip "$LIVE_TEST_CLASS" --skip "$BROWSER_TEST_CLASS" "$@"
     bash "$REPOSITORY_ROOT/Tests/ViewerInstallTests.sh"
     bash "$REPOSITORY_ROOT/Tests/InstallScriptTests.sh"
     python3 "$REPOSITORY_ROOT/Tests/LiveTestSupervisorTests.py"
     "$NODE" --test "$REPOSITORY_ROOT/Tests/ComputerUseEvidenceTests.mjs" \
         "$REPOSITORY_ROOT/Tests/PresentationEvidenceTests.mjs" \
         "$REPOSITORY_ROOT/Tests/JournalReportTests.mjs"
+}
+
+# Headless Chrome with a throwaway profile: no display, window or desktop input, but it does launch
+# an application, so it stays out of `safe`. A missing or unusable Chrome fails the run.
+run_browser() {
+    require_command "$SWIFT"
+    cd "$REPOSITORY_ROOT"
+    SPACEO_BROWSER_TESTS=1 "$SWIFT" test --filter "$BROWSER_TEST_CLASS" "$@"
 }
 
 run_live() {
@@ -115,8 +124,9 @@ usage() {
 usage: scripts/test.sh COMMAND
 
 Commands:
-  safe   Run deterministic tests and exclude IntegrationTests.
-  live   Run IntegrationTests against the real WindowServer.
+  safe     Run deterministic tests; exclude IntegrationTests and the browser test.
+  browser  Run the browser test in headless Google Chrome, which must be installed.
+  live     Run IntegrationTests against the real WindowServer.
 
 Options for `live`:
   --case=testName  Require one passing result for exactly this IntegrationTests method.
@@ -136,6 +146,7 @@ command="${1:-help}"
 shift || true
 case "$command" in
     safe) run_safe "$@" ;;
+    browser) run_browser "$@" ;;
     # Exit inside the already-parsed case: editing this source while a long run is in flight
     # must not make bash resume reading at a shifted byte offset after the function returns.
     live) run_live "$@"; exit $? ;;

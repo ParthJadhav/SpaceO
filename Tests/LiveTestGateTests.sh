@@ -307,4 +307,37 @@ fi
 run_test_sh_live "$TEST_ROOT/all-skipped.log" 0 >/dev/null 2>&1 \
     || fail "test.sh live (no flag) must keep skipping benign, on an explicitly reserved host"
 
+# --- scripts/test.sh safe and browser selection ------------------------------------------------
+#
+# The safe suite must never launch Chrome, whatever the environment says, and the browser check
+# must select a class that exists: `swift test` exits 0 when a filter matches nothing. The stub
+# compiler records its call and fails, which also stops `safe` before its other suites.
+SELECT_BIN="$TEST_ROOT/select-bin"
+mkdir -p "$SELECT_BIN"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$SELECT_BIN/python3"
+printf '#!/usr/bin/env bash\necho "browser=${SPACEO_BROWSER_TESTS:-} $*" >"$STUB_INVOCATION"\nexit 7\n' \
+    >"$SELECT_BIN/swift"
+chmod +x "$SELECT_BIN/python3" "$SELECT_BIN/swift"
+selection() {
+    local status=0
+    rm -f "$TEST_ROOT/selection.txt"
+    PATH="$SELECT_BIN:$PATH" SWIFT="$SELECT_BIN/swift" NODE=true \
+        STUB_INVOCATION="$TEST_ROOT/selection.txt" \
+        bash "$REPOSITORY_ROOT/scripts/test.sh" "$1" >/dev/null 2>&1 || status=$?
+    [[ "$status" == 7 ]] || fail "test.sh $1 did not return the compiler's failure (got $status)"
+    cat "$TEST_ROOT/selection.txt"
+}
+BROWSER_TEST_CLASS=ChromiumReturnKeyTests
+grep -Fq "final class $BROWSER_TEST_CLASS: XCTestCase" \
+    "$REPOSITORY_ROOT/Tests/SpaceOKitTests/$BROWSER_TEST_CLASS.swift" \
+    || fail "the browser test class moved; update scripts/test.sh and this check"
+selected="$(SPACEO_BROWSER_TESTS=1 selection safe)"
+for class in IntegrationTests "$BROWSER_TEST_CLASS"; do
+    grep -Fq -- "--skip SpaceOKitTests.$class" <<<"$selected" \
+        || fail "test.sh safe does not exclude $class: $selected"
+done
+selected="$(selection browser)"
+[[ "$selected" == "browser=1 test --filter SpaceOKitTests.$BROWSER_TEST_CLASS" ]] \
+    || fail "test.sh browser does not opt in to exactly the browser test: $selected"
+
 echo "live test gate tests passed"
