@@ -5,12 +5,12 @@ import XCTest
 /// Return pressed through the real `ChromiumBridge` in a real Chromium page.
 ///
 /// The other bridge tests check which events are sent. Only a browser can show that a form then
-/// submits and a textarea gains a line. Chrome runs headless with its home, profile and temporary
-/// files in one throwaway folder: no window, display, desktop input, pasteboard or user profile.
+/// submits and a textarea gains a line. Chrome runs headless with a throwaway home and profile, and
+/// opens only the page below: no window, display, desktop input, pasteboard or user profile.
 /// It starts only when `CI` is set, so a plain `swift test` launches no browser on a personal Mac.
 ///
 /// Each run records both halves: "before" replays the key events SpaceO used to send for Return,
-/// "after" presses it through the bridge. On GitHub Actions a missing browser fails, never skips.
+/// "after" presses it through the bridge. On GitHub Actions an unusable browser fails, never skips.
 final class ChromiumReturnKeyTests: XCTestCase {
     private static let chrome = URL(
         fileURLWithPath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
@@ -55,7 +55,10 @@ final class ChromiumReturnKeyTests: XCTestCase {
             "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
             "--user-data-dir=\(profile.path)", "--no-first-run", "--no-default-browser-check",
             "--use-mock-keychain", "--disable-background-networking", "--disable-component-update",
-            page.absoluteString,
+            // macOS can refuse a sandbox inside another one, which would stop Chrome's page process
+            // when the tests themselves run in a sandbox. Any outer sandbox still applies, and the
+            // only page opened is the one written above.
+            "--no-sandbox", page.absoluteString,
         ]
         browser.environment = ProcessInfo.processInfo.environment
             .merging(["CFFIXED_USER_HOME": home.path]) { _, new in new }
@@ -67,10 +70,7 @@ final class ChromiumReturnKeyTests: XCTestCase {
         defer { Self.stop(browser) }
 
         let bridge = ChromiumBridge(port: try await Self.port(of: browser, profile: profile, log: log))
-        let ready = await bridge.waitUntilReady(timeout: 30)
-        XCTAssertTrue(ready, "Chrome opened its DevTools port but listed no page")
-        let target = try await bridge.attachToLaunchedTarget()
-        try await Self.waitForPage(bridge)
+        let target = try await Self.loadedPage(bridge, log: log)
         let version = try await bridge.evaluate("navigator.userAgent.match(/Chrome\\/\\S+/)[0]")
 
         let old = URLSession.shared.webSocketTask(with: target.webSocketURL)
@@ -141,14 +141,22 @@ final class ChromiumReturnKeyTests: XCTestCase {
         String(decoding: ((try? Data(contentsOf: log)) ?? Data()).suffix(1_500), as: UTF8.self)
     }
 
-    private static func waitForPage(_ bridge: ChromiumBridge) async throws {
-        let deadline = Date().addingTimeInterval(15)
+    /// A command that times out unbinds the page, so each attempt attaches again. That does nothing
+    /// while the page is still bound.
+    private static func loadedPage(_ bridge: ChromiumBridge,
+                                   log: URL) async throws -> ChromiumBridge.Target {
+        var last = "no attempt finished"
+        let deadline = Date().addingTimeInterval(60)
         while Date() < deadline {
-            let state = try? await bridge.evaluate("document.title + document.readyState")
-            if state == "returncomplete" { return }
+            do {
+                let target = try await bridge.attachToLaunchedTarget()
+                last = try await bridge.evaluate("document.title + ' ' + document.readyState")
+                if last == "return complete" { return target }
+            } catch { last = "\(error)" }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        XCTFail("the test page did not load")
+        throw unavailable("Chrome's page was not usable within 60 seconds. Last result: \(last). "
+                          + "Chrome's log: " + output(log))
     }
 
     /// Waits for the expected state, then once more so that a second submit or line is seen too.
