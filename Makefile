@@ -3,7 +3,7 @@ BINDIR ?= $(PREFIX)/bin
 SWIFT ?= swift
 NODE ?= node
 
-.PHONY: build release signed test test-live test-live-full verify-release computer-use-check \
+.PHONY: build release signed test test-browser test-live test-live-full verify-release computer-use-check \
 		computer-use-check-full install uninstall viewer install-viewer \
 		release-check release-dry-run release-preflight release-package verify-distribution \
 		verify-release-candidate
@@ -20,6 +20,10 @@ signed: release
 
 test:
 	SWIFT="$(SWIFT)" NODE="$(NODE)" bash scripts/test.sh safe
+
+# Launches installed Google Chrome headless with a throwaway profile. Not part of `make test`.
+test-browser:
+	SWIFT="$(SWIFT)" bash scripts/test.sh browser
 
 test-live:
 	SWIFT="$(SWIFT)" bash scripts/test.sh live

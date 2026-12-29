@@ -67,6 +67,8 @@ jobs:
         run: bash Tests/LiveTestGateTests.sh
       - name: Safe tests (no WindowServer, apps, or input)
         run: bash scripts/test.sh safe
+      - name: Browser test (headless Chrome)
+        run: bash scripts/test.sh browser
       - name: Release build
         run: swift build -c release
       - name: Viewer bundle smoke test

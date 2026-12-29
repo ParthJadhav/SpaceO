@@ -416,6 +416,9 @@ The default suite includes deterministic unit, recovery, persistence, concurrenc
 host-compatibility coverage. It explicitly excludes `IntegrationTests`: ordinary local and CI
 tests never create virtual displays, launch GUI applications, or send input.
 
+`make test-browser` separately checks Return in a real page. It launches the installed Google Chrome
+headless with a throwaway profile, and fails if Chrome is missing or can't start.
+
 The live target creates real virtual displays and drives installed applications. It runs in the
 current graphical login, requires a reserved desktop plus Accessibility and Screen Recording
 grants, and requires explicit opt-in. Read [display safety](DISPLAY_SAFETY.md) first:

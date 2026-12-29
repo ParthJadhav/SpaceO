@@ -50,6 +50,7 @@ qualification requirements.
 - Guided host setup: `spaceo setup` (requests TCC access, starts the daemon, self-tests, and prints
   MCP configuration; run only when the user asked to configure the host)
 - Safe tests: `make test`
+- Return key in a real page: `make test-browser` (launches installed Google Chrome headless)
 - Full deterministic release check: `make verify-release`
 - One XCTest or suite while iterating: `swift test --filter <TestName>`
 - Build an ad-hoc Viewer: `SPACEO_CODESIGN_IDENTITY=- make viewer`
