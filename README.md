@@ -17,6 +17,8 @@
   <img src="https://img.shields.io/github/v/release/ParthJadhav/SpaceO?label=release" alt="Latest release">
 </p>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-parthjadhav-spaceo-65bd1bc6/badge.svg)](https://www.tensorblock.co/mcp/servers/github-parthjadhav-spaceo-65bd1bc6)
+
 <p align="center">
   <a href="#get-started">Get started</a> ·
   <a href="#how-it-works">How it works</a> ·
